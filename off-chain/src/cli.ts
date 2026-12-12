@@ -2,14 +2,25 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import { hasBundledBlueprint } from "./contract.js";
-import { deployNetwork, fund, mintMock, registerObligation, settleBatch, type Party } from "./chain.js";
+import {
+  cancelObligation,
+  deployNetwork,
+  ensureCollateral,
+  fund,
+  mintMock,
+  registerObligation,
+  sendLovelace,
+  settleBatch,
+  type Party,
+  type RegisteredObligation,
+} from "./chain.js";
 import { DEMO_RING } from "./demoData.js";
 import { DEMO_WALLETS } from "./demoWallets.js";
-import { YaciProvider } from "@meshsdk/core";
+import { deserializeDatum, YaciProvider, type UTxO } from "@meshsdk/core";
 
 import { loadEnv, openChain, topupOnDevnet, walletFrom } from "./node.js";
 import { measureBatches } from "./measure.js";
-import { FEE_CAP_BPS, MAX_PARTIES } from "./protocol.js";
+import { FEE_CAP_BPS, keyCredential, MAX_PARTIES, quantityOf, utxoRef } from "./protocol.js";
 
 //   npx tsx src/cli.ts
 //   npx tsx src/cli.ts deploy
@@ -64,20 +75,253 @@ async function deploy(): Promise<void> {
     await topupOnDevnet(provider, address, "8000");
     console.log("Funded the operator from the devnet faucet.");
   }
-  const { deployment, settingsTx } = await deployNetwork({
+  await ensureCollateral({ builder, provider, payer: wallet, address });
+  const { deployment, settingsTx, nettingTx, settings } = await deployNetwork({
     builder,
     provider,
     operator: wallet,
     networkId: env.networkId,
   });
-  const record = { deployment, settingsTx, obligations: [], wallets: [], prepared: false };
+  const settingsRef = utxoRef(settings);
+  const record = {
+    deployment,
+    settingsTx,
+    nettingTx,
+    settingsRef,
+    obligations: [],
+    wallets: [],
+    prepared: false,
+  };
   writeDeployment(record);
   console.log("Deployed.");
   console.log(`  settings policy   ${deployment.settingsPolicy}`);
+  console.log(`  settings address  ${deployment.settingsAddress}`);
+  console.log(`  settings utxo     ${settingsRef.txHash}#${settingsRef.outputIndex}`);
   console.log(`  obligation policy ${deployment.obligationPolicy}`);
+  console.log(`  obligation address ${deployment.obligationAddress}`);
   console.log(`  netting hash      ${deployment.nettingHash}`);
   console.log(`  mock policy       ${deployment.mockPolicy}`);
+  console.log(`  mock unit         ${deployment.mockPolicy}${deployment.mockTokenName}`);
   console.log(`  settings tx       ${settingsTx}`);
+  console.log(`  netting tx        ${nettingTx}`);
+}
+
+/** The pitch triangle, in whole mock tokens: 10_000 / 8_000 / 7_000. */
+const PITCH_RING = [
+  { debtor: "andes", creditor: "sur", amount: 10_000n, due: "2026-12-20" },
+  { debtor: "sur", creditor: "pampeana", amount: 8_000n, due: "2026-12-22" },
+  { debtor: "pampeana", creditor: "andes", amount: 7_000n, due: "2026-12-18" },
+] as const;
+
+const COMPANY_ADA = 50_000_000n;
+const COMPANY_MOCK = 100_000n;
+
+type OpenObligation = RegisteredObligation;
+
+async function pitch(): Promise<void> {
+  const env = requireEnv();
+  const record = await readDeployment();
+  const { provider, builder, wallet } = await openChain(env);
+  const operatorAddress = await wallet.getChangeAddress();
+  const ids = ["andes", "sur", "pampeana", "litoral", "cuyo"];
+  const parties: Party[] = [];
+  for (const id of ids) parties.push(await partyOf(provider, env.networkId, id));
+  const byHash = new Map(parties.map((party) => [keyCredential(party.address).hash, party.id]));
+
+  const unit = record.deployment.mockPolicy + record.deployment.mockTokenName;
+  const shortAda = [];
+  const shortMock = [];
+  for (const party of parties) {
+    const held = await provider.fetchAddressUTxOs(party.address);
+    const lovelace = held.reduce((sum, utxo) => sum + quantityOf(utxo, "lovelace"), 0n);
+    const mock = held.reduce((sum, utxo) => sum + quantityOf(utxo, unit), 0n);
+    if (lovelace < COMPANY_ADA) shortAda.push(party);
+    if (mock < COMPANY_MOCK) shortMock.push(party);
+  }
+  let fundTx = "";
+  if (shortAda.length > 0) {
+    console.log("Funding companies that still need tADA…");
+    fundTx = await sendLovelace({
+      builder,
+      provider,
+      payer: wallet,
+      payments: shortAda.map((party) => ({ address: party.address, lovelace: COMPANY_ADA })),
+    });
+    console.log(`  fund tx ${fundTx}`);
+  } else {
+    console.log("The five companies already hold their tADA.");
+  }
+  let mintTx = "";
+  if (shortMock.length > 0) {
+    console.log("Minting the mock token…");
+    mintTx = await mintMock({
+      builder,
+      provider,
+      operator: wallet,
+      deployment: record.deployment,
+      payments: shortMock.map((party) => ({ address: party.address, amount: COMPANY_MOCK })),
+    });
+    console.log(`  mint tx ${mintTx}`);
+  } else {
+    console.log("The five companies already hold the mock token.");
+  }
+
+  await ensureCollateral({ builder, provider, payer: wallet, address: operatorAddress });
+  const settingsUtxos = await provider.fetchUTxOs(record.settingsTx);
+  const settings = settingsUtxos.find((utxo) => utxo.output.address === record.deployment.settingsAddress);
+  if (!settings) throw new Error("Settings UTxO not found");
+
+  const cancelTxs: string[] = [];
+  let open = await openObligations(provider, record.deployment.obligationAddress, byHash);
+  const ringOpen = open.filter((obligation) =>
+    PITCH_RING.some(
+      (item) =>
+        obligation.debtor === item.debtor && obligation.creditor === item.creditor && obligation.amount === item.amount,
+    ),
+  );
+  if (record.settleTx && ringOpen.length === 0 && process.env.PITCH_AGAIN !== "1") {
+    console.log(`The pitch ring is already settled: ${record.settleTx}`);
+    console.log("Set PITCH_AGAIN=1 to register and settle another one.");
+    const left = await lovelaceAt(provider, operatorAddress);
+    console.log(`Deployer lovelace remaining: ${left}`);
+    return;
+  }
+  for (const item of PITCH_RING) {
+    const matches = open.filter(
+      (obligation) =>
+        obligation.debtor === item.debtor && obligation.creditor === item.creditor && obligation.amount === item.amount,
+    );
+    for (const extra of matches.slice(1)) {
+      console.log(`Cancelling duplicate ${item.debtor} → ${item.creditor} ${extra.txHash}…`);
+      const debtor = parties.find((party) => party.id === item.debtor)!;
+      const creditor = parties.find((party) => party.id === item.creditor)!;
+      const txHash = await cancelObligation({
+        builder,
+        provider,
+        payer: wallet,
+        deployment: record.deployment,
+        utxo: extra.utxo,
+        parties: [debtor, creditor],
+      });
+      cancelTxs.push(txHash);
+      console.log(`  cancel tx ${txHash}`);
+      await waitUntilSpent(provider, record.deployment.obligationAddress, extra.txHash);
+    }
+  }
+
+  open = await openObligations(provider, record.deployment.obligationAddress, byHash);
+  const registered: OpenObligation[] = [];
+  for (const item of PITCH_RING) {
+    const existing = open.find(
+      (obligation) =>
+        obligation.debtor === item.debtor && obligation.creditor === item.creditor && obligation.amount === item.amount,
+    );
+    if (existing) {
+      console.log(`Already registered ${item.debtor} → ${item.creditor} ${existing.txHash}`);
+      registered.push(existing);
+      continue;
+    }
+    console.log(`Registering ${item.debtor} → ${item.creditor} ${item.amount}…`);
+    const obligation = await registerObligation({
+      builder,
+      provider,
+      operator: wallet,
+      deployment: record.deployment,
+      settings,
+      debtor: parties.find((party) => party.id === item.debtor)!,
+      creditor: parties.find((party) => party.id === item.creditor)!,
+      amount: item.amount,
+      due: BigInt(Date.parse(item.due)),
+    });
+    registered.push(obligation);
+    console.log(`  register tx ${obligation.txHash}`);
+  }
+
+  console.log("Settling the ring…");
+  const settleTx = await settleBatch({
+    builder,
+    provider,
+    payer: wallet,
+    deployment: record.deployment,
+    settings,
+    obligations: registered,
+    parties,
+  });
+  console.log(`  settle tx ${settleTx}`);
+
+  writeDeployment({
+    ...record,
+    fundTx,
+    mintTx,
+    cancelTxs,
+    settleTx,
+    obligations: registered.map((item) => ({
+      txHash: item.txHash,
+      debtor: item.debtor,
+      creditor: item.creditor,
+      amount: item.amount.toString(),
+      due: item.due.toString(),
+    })),
+    wallets: parties.map((party) => ({ id: party.id, address: party.address })),
+    prepared: false,
+  });
+
+  const left = await lovelaceAt(provider, operatorAddress);
+  console.log(`Deployer lovelace remaining: ${left}`);
+}
+
+async function waitUntilSpent(
+  provider: { fetchAddressUTxOs(address: string): Promise<UTxO[]> },
+  address: string,
+  txHash: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const utxos = await provider.fetchAddressUTxOs(address);
+    if (!utxos.some((utxo) => utxoRef(utxo).txHash === txHash)) return;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error(`Obligation ${txHash} is still listed as unspent`);
+}
+
+async function openObligations(
+  provider: { fetchAddressUTxOs(address: string): Promise<UTxO[]> },
+  address: string,
+  byHash: Map<string, string>,
+): Promise<OpenObligation[]> {
+  const utxos = await provider.fetchAddressUTxOs(address);
+  return utxos.map((utxo) => {
+    const terms = obligationTerms(utxo);
+    const debtor = byHash.get(terms.debtor);
+    const creditor = byHash.get(terms.creditor);
+    if (!debtor || !creditor) throw new Error("An open obligation names a party outside the demo wallets");
+    return {
+      txHash: utxoRef(utxo).txHash,
+      utxo,
+      debtor,
+      creditor,
+      amount: terms.amount,
+      due: terms.due,
+    };
+  });
+}
+
+function obligationTerms(utxo: UTxO): { debtor: string; creditor: string; amount: bigint; due: bigint } {
+  const raw = utxo.output?.plutusData;
+  if (typeof raw !== "string") throw new Error("Obligation has no inline datum");
+  const data = deserializeDatum(raw) as { fields?: { fields?: { bytes?: string }[]; int?: string | bigint }[] };
+  const fields = data.fields ?? [];
+  const debtor = fields[0]?.fields?.[0]?.bytes;
+  const creditor = fields[1]?.fields?.[0]?.bytes;
+  if (!debtor || !creditor) throw new Error("Obligation datum is not a pair of key credentials");
+  return { debtor, creditor, amount: BigInt(fields[2]?.int ?? 0), due: BigInt(fields[4]?.int ?? 0) };
+}
+
+async function lovelaceAt(
+  provider: { fetchAddressUTxOs(address: string): Promise<Parameters<typeof quantityOf>[0][]> },
+  address: string,
+): Promise<bigint> {
+  const utxos = await provider.fetchAddressUTxOs(address);
+  return utxos.reduce((sum, utxo) => sum + quantityOf(utxo, "lovelace"), 0n);
 }
 
 async function demo(): Promise<void> {
@@ -213,6 +457,7 @@ function writeDeployment(record: unknown): void {
 async function readDeployment(): Promise<{
   deployment: Parameters<typeof settleBatch>[0]["deployment"];
   settingsTx: string;
+  settleTx?: string;
   obligations: unknown[];
   wallets: { id: string }[];
 }> {
@@ -236,12 +481,14 @@ async function measure(): Promise<void> {
 async function main(): Promise<void> {
   if (command === "deploy") await deploy();
   else if (command === "demo") await demo();
+  else if (command === "pitch") await pitch();
   else if (command === "settle") await settle();
   else if (command === "measure") await measure();
   else printStatus();
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message.replace(/blockfrost[A-Za-z0-9]+/g, "blockfrost[redacted]"));
   process.exit(1);
 });

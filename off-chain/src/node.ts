@@ -2,13 +2,15 @@ import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
 import {
-  BlockfrostProvider,
   customNetwork,
   MeshWallet,
   TxBuilder,
   YaciProvider,
+  type BlockfrostProvider,
   type NetworkInput,
 } from "@meshsdk/core";
+
+import { openBlockfrost } from "./protocol.js";
 
 // Node-only helpers. A browser bundle must not import this file: dotenv pulls
 // in node:fs. The Radar imports ./protocol and ./chain, which stay browser-safe.
@@ -23,7 +25,7 @@ export type ChainProvider = BlockfrostProvider | YaciProvider;
 
 export type ProviderConfig =
   | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
+  | { kind: "blockfrost"; url: string; projectId?: string };
 
 export type AppEnv = {
   network: Network;
@@ -41,7 +43,9 @@ export type EnvResult = { ok: true; env: AppEnv } | { ok: false; missing: string
  */
 export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult {
   for (const path of envFiles) {
-    if (existsSync(path)) loadDotenv({ path, override: false });
+    if (!existsSync(path)) continue;
+    // .env.local holds the machine's network and keys, and wins over the shared file.
+    loadDotenv({ path, override: path.endsWith(".env.local") });
   }
 
   const network = (process.env.CARDANO_NETWORK ?? "preview") as Network;
@@ -59,7 +63,7 @@ export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult
     const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
     provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
   } else if (blockfrostUrl) {
-    provider = { kind: "blockfrost", url: blockfrostUrl };
+    provider = { kind: "blockfrost", url: blockfrostUrl, projectId: projectId || undefined };
   } else if (projectId) {
     provider = { kind: "blockfrost", url: projectId };
   } else if (demeterKey) {
@@ -90,7 +94,7 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   if (config.kind === "yaci") {
     return config.adminUrl ? new YaciProvider(config.url, config.adminUrl) : new YaciProvider(config.url);
   }
-  return new BlockfrostProvider(config.url);
+  return openBlockfrost(config.url, config.projectId);
 }
 
 export async function resolveNetwork(env: AppEnv, provider: ChainProvider): Promise<NetworkInput> {

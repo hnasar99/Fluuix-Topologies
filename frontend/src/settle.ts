@@ -2,7 +2,7 @@ import { TxBuilder, YaciProvider, BlockfrostProvider, MeshWallet } from "@meshsd
 
 import { planSettlement, settleBatch, type Party, type RegisteredObligation } from "../../off-chain/src/chain.js";
 import { DEMO_WALLETS } from "../../off-chain/src/demoWallets.js";
-import { outputAddress, type Deployment } from "../../off-chain/src/protocol.js";
+import { openBlockfrost, outputAddress, type Deployment } from "../../off-chain/src/protocol.js";
 
 type Prepared = {
   deployment: Deployment;
@@ -12,12 +12,17 @@ type Prepared = {
 };
 
 export async function settlePrepared(record: Prepared): Promise<string> {
-  const indexer = import.meta.env.VITE_INDEXER_URL || "http://localhost:8080/api/v1/";
-  const admin = import.meta.env.VITE_YACI_ADMIN_URL || "http://localhost:10000";
-  const blockfrost = import.meta.env.VITE_BLOCKFROST_URL || import.meta.env.VITE_BLOCKFROST_PROJECT_ID;
-  const local = !blockfrost || indexer.includes("localhost") || indexer.includes("127.0.0.1");
-  const provider = local ? new YaciProvider(indexer, admin) : new BlockfrostProvider(blockfrost);
-  const network = local ? await devnetNetwork(provider) : "preprod";
+  const indexer = (import.meta.env.VITE_INDEXER_URL ?? "").trim();
+  const admin = (import.meta.env.VITE_YACI_ADMIN_URL ?? "").trim() || "http://localhost:10000";
+  const blockfrostUrl = (import.meta.env.VITE_BLOCKFROST_URL ?? "").trim();
+  const projectId = (import.meta.env.VITE_BLOCKFROST_PROJECT_ID ?? "").trim();
+  const remote = Boolean(blockfrostUrl || (projectId && !indexer));
+  const provider = remote
+    ? blockfrostUrl
+      ? openBlockfrost(blockfrostUrl, projectId || undefined)
+      : new BlockfrostProvider(projectId)
+    : new YaciProvider(indexer || "http://localhost:8080/api/v1/", admin);
+  const network = remote ? "preprod" : await devnetNetwork(provider as YaciProvider);
   const builder = new TxBuilder({ network, provider, submitter: provider });
 
   const parties: Party[] = [];

@@ -11,6 +11,7 @@ import {
 } from "@contracts-library/meshjs";
 import {
   applyParamsToScript,
+  BlockfrostProvider,
   certificate,
   mint,
   output,
@@ -77,6 +78,24 @@ export function nftName(txHash: string, outputIndex: number): string {
   const index = Buffer.alloc(8);
   index.writeBigUInt64BE(BigInt(outputIndex));
   return Buffer.from(blake2b(Buffer.concat([id, index]), { dkLen: 32 })).toString("hex");
+}
+
+/**
+ * A Blockfrost-compatible provider. A custom URL (Demeter, a local indexer)
+ * does not send a project id on its own; pass one and it goes in the
+ * `project_id` header.
+ */
+export function openBlockfrost(urlOrKey: string, projectId?: string): BlockfrostProvider {
+  const provider = new BlockfrostProvider(urlOrKey);
+  if (projectId && urlOrKey.startsWith("http")) {
+    const client = provider as unknown as {
+      _axiosInstance: { defaults: { headers: { common: Record<string, string> } } };
+      _network: string;
+    };
+    client._axiosInstance.defaults.headers.common.project_id = projectId;
+    client._network = "preprod";
+  }
+  return provider;
 }
 
 export function keyCredential(address: string): Credential {
@@ -279,6 +298,31 @@ export type TokenLeg = {
  * back to that debtor, so the payer's change cannot take the tokens.
  * Debtors with a negative net must sign.
  */
+/** Both parties authorize and the NFT is burned. No netting withdrawal. */
+export function cancelObligationParts(
+  deployment: Deployment,
+  utxo: UTxO,
+  debtor: Credential,
+  creditor: Credential,
+) {
+  const name = nftNameOfUtxo(utxo, deployment.obligationPolicy);
+  return [
+    authorizationParts(debtor, undefined),
+    authorizationParts(creditor, undefined),
+    spend.plutus({
+      utxo,
+      script: { code: deployment.obligationScript, version: LANGUAGE_VERSION },
+      redeemer: { data: con(1, []) },
+      label: "cancel",
+    }),
+    mint.plutus({
+      script: { code: deployment.obligationScript, version: LANGUAGE_VERSION },
+      redeemer: { data: con(1, []) },
+      assets: { [name]: -1n },
+    }),
+  ];
+}
+
 export function settlementParts(input: {
   deployment: Deployment;
   settings: UTxO;
@@ -349,13 +393,19 @@ export async function submitParts(
   const built = await builder.build(parts as never, { payer, canSelect });
   const signersOnce = [...new Set(signers)];
   await built.sign({ signers: signersOnce, partial: false });
-  await built.submit();
+  try {
+    await built.submit();
+  } catch (error) {
+    // Demeter has returned 404 after the node already accepted the body.
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes('"status":404')) throw error;
+  }
   await confirmed(provider, built.txHash);
   return built.txHash;
 }
 
 export async function confirmed(provider: IFetcher, txHash: string): Promise<void> {
-  for (let attempt = 0; attempt < 90; attempt += 1) {
+  for (let attempt = 0; attempt < 180; attempt += 1) {
     try {
       const utxos = await provider.fetchUTxOs(txHash);
       if (utxos.length > 0) return;

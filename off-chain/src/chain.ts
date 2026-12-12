@@ -1,13 +1,15 @@
 // Deploy, register and settle. Takes wallets and a builder so it can run in
 // Node or, for the demo button, in the browser. No filesystem.
 
-import { YaciProvider, type IFetcher, type MeshWallet, type TxBuilder, type UTxO } from "@meshsdk/core";
+import { output, YaciProvider, type IFetcher, type MeshWallet, type TxBuilder, type UTxO } from "@meshsdk/core";
 
 import {
   compileScripts,
   confirmed,
   excludedRefs,
   holding,
+  cancelObligationParts,
+  isPureAda,
   keyCredential,
   launchNetworkParts,
   minReceipt,
@@ -50,6 +52,41 @@ export async function freshUtxos(provider: IFetcher, address: string): Promise<U
   return waitForUtxos(provider, address, 1);
 }
 
+export async function sendLovelace(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  payments: { address: string; lovelace: bigint }[];
+}): Promise<string> {
+  return submitParts(
+    input.builder,
+    input.provider,
+    input.payments.map((payment) =>
+      output({ address: payment.address, value: { lovelace: payment.lovelace }, label: "fund" }),
+    ),
+    input.payer,
+    [input.payer],
+  );
+}
+
+/** A script transaction needs a second pure-ADA UTxO for collateral. */
+export async function ensureCollateral(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  address: string;
+}): Promise<void> {
+  const utxos = await freshUtxos(input.provider, input.address);
+  const pure = utxos.filter((utxo) => isPureAda(utxo) && quantityOf(utxo, "lovelace") >= 5_000_000n);
+  if (pure.length >= 2) return;
+  await sendLovelace({
+    builder: input.builder,
+    provider: input.provider,
+    payer: input.payer,
+    payments: [{ address: input.address, lovelace: 30_000_000n }],
+  });
+}
+
 export async function deployNetwork(input: {
   builder: TxBuilder;
   provider: IFetcher;
@@ -57,7 +94,7 @@ export async function deployNetwork(input: {
   networkId: 0 | 1;
   feeCapBps?: number;
   maxParties?: number;
-}): Promise<{ deployment: Deployment; settingsTx: string; settings: UTxO }> {
+}): Promise<{ deployment: Deployment; settingsTx: string; nettingTx: string; settings: UTxO }> {
   const operatorAddress = await input.operator.getChangeAddress();
   const utxos = await freshUtxos(input.provider, operatorAddress);
   const seed = pickSeed(utxos);
@@ -82,7 +119,7 @@ export async function deployNetwork(input: {
     [input.operator],
   );
   await confirmed(input.provider, registerTx);
-  return { deployment: scripts.deployment, settingsTx, settings };
+  return { deployment: scripts.deployment, settingsTx, nettingTx: registerTx, settings };
 }
 
 export async function mintMock(input: {
@@ -138,6 +175,28 @@ export async function registerObligation(input: {
     amount: input.amount,
     due: input.due,
   };
+}
+
+export async function cancelObligation(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  deployment: Deployment;
+  utxo: UTxO;
+  parties: Party[];
+}): Promise<string> {
+  return submitParts(
+    input.builder,
+    input.provider,
+    cancelObligationParts(
+      input.deployment,
+      input.utxo,
+      keyCredential(input.parties[0]!.address),
+      keyCredential(input.parties[1]!.address),
+    ),
+    input.payer,
+    [input.payer, ...input.parties.map((party) => party.wallet)],
+  );
 }
 
 export type SettlePlan = {
@@ -246,8 +305,15 @@ export async function settleBatch(input: {
 
 async function outputAt(provider: IFetcher, txHash: string, address: string): Promise<UTxO> {
   await confirmed(provider, txHash);
-  const utxos = await provider.fetchUTxOs(txHash);
-  const hit = utxos.find((utxo) => outputAddress(utxo) === address);
-  if (!hit) throw new Error(`Transaction ${txHash} has no output at ${address}`);
-  return hit;
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    try {
+      const utxos = await provider.fetchUTxOs(txHash);
+      const hit = utxos.find((utxo) => outputAddress(utxo) === address);
+      if (hit) return hit;
+    } catch {
+      // The indexer can 404 a transaction it has already shown once.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error(`Transaction ${txHash} has no output at ${address}`);
 }

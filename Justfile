@@ -54,6 +54,14 @@ clean:
 frontend:
     @just -f frontend/Justfile serve
 
+# Publish Settings, the netting credential, and the mock policy. Needs Blockfrost or a devnet.
+deploy: build-on-chain
+    @just -f off-chain/Justfile deploy
+
+# Fund the five companies, mint the mock token, register the pitch ring, and settle it.
+pitch:
+    @just -f off-chain/Justfile pitch
+
 # Fund the demo companies, deploy, and register the ring. Needs a devnet or Blockfrost.
 demo:
     @just -f off-chain/Justfile demo

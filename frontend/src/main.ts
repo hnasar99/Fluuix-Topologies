@@ -108,11 +108,18 @@ document.querySelector("#settle")!.addEventListener("click", async () => {
   status.textContent = "Armando la liquidación…";
   try {
     const response = await fetch("/deployment.json");
-    if (!response.ok) {
-      status.textContent = "No hay lote preparado. En una devnet: just demo";
+    const remote = Boolean(
+      (import.meta.env.VITE_BLOCKFROST_URL ?? "").trim() || (import.meta.env.VITE_BLOCKFROST_PROJECT_ID ?? "").trim(),
+    );
+    const fallback = !response.ok && remote ? await fetch("/preprod.json") : null;
+    const body = response.ok ? response : fallback;
+    if (!body?.ok) {
+      status.textContent = remote
+        ? "No está preprod.json. Hace falta el despliegue de preprod."
+        : "No hay lote preparado. En una devnet: just demo";
       return;
     }
-    const record = await response.json();
+    const record = await body.json();
     const { settlePrepared } = await import("./settle.js");
     const txHash = await settlePrepared(record);
     status.textContent = `Liquidado ${txHash.slice(0, 16)}…`;

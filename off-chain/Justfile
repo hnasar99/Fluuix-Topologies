@@ -30,6 +30,11 @@ dev: _install
 deploy: _install
     npx tsx src/cli.ts deploy
 
+# Fund the five companies from the deployer, mint mock tokens, register the
+# 10_000 / 8_000 / 7_000 ring, and settle it. Run `just deploy` first.
+pitch: _install
+    npx tsx src/cli.ts pitch
+
 # Create the five demo wallets' UTxOs, mint the mock token, register the ring.
 demo: _install
     npx tsx src/cli.ts demo

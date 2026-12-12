@@ -43,6 +43,8 @@ just frontend       # Radar at http://localhost:5173
 
 `just test` starts an ephemeral devnet when `yaci-devkit` is on `PATH`, runs the three-party settlement against it, and tears the devnet down. Without `yaci-devkit` the chain test skips.
 
+To click **Liquidar lote** against preprod, copy `frontend/.env.example` to `frontend/.env` and fill `VITE_BLOCKFROST_URL` and `VITE_BLOCKFROST_PROJECT_ID`. Leave `VITE_INDEXER_URL` empty. The project id is sent as the `project_id` header, which is what a Demeter Blockfrost-compatible endpoint expects. Then `just frontend`. The Radar still draws the synthetic book. **Liquidar lote** loads `frontend/public/preprod.json` (the deployment below) and submits with the published demo wallets. That ring is already settled, so the button reports the obligations as spent until a new batch is registered.
+
 To click **Liquidar lote** against a devnet that stays up:
 
 ```bash
@@ -57,30 +59,54 @@ just frontend                  # then press Liquidar lote
 
 ### Blockfrost
 
-For preprod, leave `INDEXER_URL` empty and set either a Blockfrost-compatible URL or a project id, plus a mnemonic, in `off-chain/.env.local` (gitignored):
+For preprod, leave `INDEXER_URL` empty. Put the network, a Blockfrost-compatible URL, the project id, and a mnemonic in `off-chain/.env.local` (gitignored). Values in that file override the shared `.env`. The project id is sent as the `project_id` header when a URL is set.
 
 ```bash
+CARDANO_NETWORK=preprod
 BLOCKFROST_URL=
 BLOCKFROST_PROJECT_ID=
 MNEMONIC=
 ```
 
-`CARDANO_NETWORK=preprod` in the root `.env`. The frontend reads `frontend/.env` (`VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID`). Do not commit either file with real keys. The five company mnemonics in `off-chain/src/demoWallets.ts` are published devnet and preprod test keys. They have never held real value.
+The frontend reads `frontend/.env` (`VITE_BLOCKFROST_URL`, `VITE_BLOCKFROST_PROJECT_ID`). Do not commit either file with real keys. The five company mnemonics in `off-chain/src/demoWallets.ts` are published devnet and preprod test keys. They have never held real value.
 
-`just deploy` submits the scripts with that mnemonic. Copy the printed ids into the table below.
+```bash
+just deploy    # Settings, the netting stake credential, and the mock policy
+just pitch     # 50 tADA and 100_000 mock to each company, then the ring, then settlement
+```
+
+Scripts are carried in the transaction witnesses. The Settings UTxO is a reference input. There is no reference-script output.
 
 ## Preprod
 
-Not deployed in this repository yet. A funded preprod wallet and a Blockfrost (or Demeter) project are the two things left. After `just deploy` with `CARDANO_NETWORK=preprod`, fill this table:
+Deployed on 12 Dec 2026. The operator is `addr_test1qzy30uwdwps92zsls87262r7a4p52eqkj3t58pmxspsqqel2gpyctredldlpzrj82gvhucsn6h92dt3ppmeydxpd0rrsxkcll5`. After the batch it held 9,708.468710 tADA. Explorer links use [preprod.cardanoscan.io](https://preprod.cardanoscan.io).
 
-| Script | Address or id |
+| What | Value |
 | --- | --- |
-| Settings policy | `pending` |
-| Settings address | `pending` |
-| Obligation policy | `pending` |
-| Obligation address | `pending` |
-| Netting script hash | `pending` |
-| Mock token policy | `pending` |
+| Settings policy | [`d6768d1bdfb45ceee2579de36da87f29cc8090260dc0ff7d0222fce6`](https://preprod.cardanoscan.io/tokenPolicy/d6768d1bdfb45ceee2579de36da87f29cc8090260dc0ff7d0222fce6) |
+| Settings address | [`addr_test1wrt8drgmm769emhz27w7xmdg0u5ueqysycxuplmaqg30ees8mctaa`](https://preprod.cardanoscan.io/address/addr_test1wrt8drgmm769emhz27w7xmdg0u5ueqysycxuplmaqg30ees8mctaa) |
+| Settings UTxO | [`4b0841531cac2ddc40f7a1cc3f4c9a2a9e05f5b2bbb3ee868560a11076a9c191#0`](https://preprod.cardanoscan.io/transaction/4b0841531cac2ddc40f7a1cc3f4c9a2a9e05f5b2bbb3ee868560a11076a9c191) |
+| Obligation policy | [`ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade`](https://preprod.cardanoscan.io/tokenPolicy/ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade) |
+| Obligation address | [`addr_test1wzhrceuqv6fswtrggacj9r44hz6zsngrm3uyswrxht0k4hssqg9mp`](https://preprod.cardanoscan.io/address/addr_test1wzhrceuqv6fswtrggacj9r44hz6zsngrm3uyswrxht0k4hssqg9mp) |
+| Netting script hash | `fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9` |
+| Netting stake address | [`stake_test17rlvm8c4u5ye7vf2x3kgzqz30am5ea4wnu48r33j5lw4pkgxq4060`](https://preprod.cardanoscan.io/stakeAddress/stake_test17rlvm8c4u5ye7vf2x3kgzqz30am5ea4wnu48r33j5lw4pkgxq4060) |
+| Mock token policy | [`b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8`](https://preprod.cardanoscan.io/tokenPolicy/b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8) |
+| Mock token unit | [`b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b84d4f434b`](https://preprod.cardanoscan.io/token/b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b84d4f434b) |
+
+The pitch ring is Andes → Sur 10,000, Sur → Pampeana 8,000, Pampeana → Andes 7,000, fee cap 20 bps. Settlement left Andes at 97,000 mock (paid 3,000), Sur at 101,996 (minimum 1,996), Pampeana at 100,998 (minimum 998), and the operator with the 6-token residual.
+
+| Step | Transaction |
+| --- | --- |
+| Settings | [`4b0841531cac2ddc40f7a1cc3f4c9a2a9e05f5b2bbb3ee868560a11076a9c191`](https://preprod.cardanoscan.io/transaction/4b0841531cac2ddc40f7a1cc3f4c9a2a9e05f5b2bbb3ee868560a11076a9c191) |
+| Netting registration | [`c215d314c7010718e5d8a65cf9c4e12c28c9239b34093dfb4fdd7383fda90b10`](https://preprod.cardanoscan.io/transaction/c215d314c7010718e5d8a65cf9c4e12c28c9239b34093dfb4fdd7383fda90b10) |
+| Fund the five companies | [`196fa09a5027947e6991b96a28f16099ab3b933981d1156db27833707c46dc44`](https://preprod.cardanoscan.io/transaction/196fa09a5027947e6991b96a28f16099ab3b933981d1156db27833707c46dc44) |
+| Mint mock | [`ebf4bf3d4418e8eb80fcea10479df5cec7c83cbd5934f1a0fd5809174a5a0ea9`](https://preprod.cardanoscan.io/transaction/ebf4bf3d4418e8eb80fcea10479df5cec7c83cbd5934f1a0fd5809174a5a0ea9) |
+| Register Andes → Sur | [`f8fa049f8fd75b43f648fe191a37411c8e79f91c06663ada28e3eef3d07522f7`](https://preprod.cardanoscan.io/transaction/f8fa049f8fd75b43f648fe191a37411c8e79f91c06663ada28e3eef3d07522f7) |
+| Register Sur → Pampeana | [`19c541da36041b1e31723131265ce06ba326c043d52b0ecc7f88696db9374425`](https://preprod.cardanoscan.io/transaction/19c541da36041b1e31723131265ce06ba326c043d52b0ecc7f88696db9374425) |
+| Register Pampeana → Andes | [`6a726e12f9e1bdc4f9970803771214b3c19cc816dde7846cad548dab824d2d65`](https://preprod.cardanoscan.io/transaction/6a726e12f9e1bdc4f9970803771214b3c19cc816dde7846cad548dab824d2d65) |
+| Settlement | [`a413c84a462b47e0cd008fb17aaf3ad6bfdd43f24c08eca9f211083291eb33dc`](https://preprod.cardanoscan.io/transaction/a413c84a462b47e0cd008fb17aaf3ad6bfdd43f24c08eca9f211083291eb33dc) |
+
+A gateway 404 arrived after the first Andes → Sur registration had already been accepted, and the retry minted a second copy ([`4b6580d6…`](https://preprod.cardanoscan.io/transaction/4b6580d6241b5757bd22a7d7f51055af90693a7bdf2616fc3b1db027737ff3df)). That copy was cancelled in [`252a00d5…`](https://preprod.cardanoscan.io/transaction/252a00d5b8443d78ecd9dfee57106380ecd13475e6e8fc691da457bbcc538d7c) before the other two legs and the settlement. `just pitch` now waits out that 404 and will not register another ring once `settleTx` is set, unless `PITCH_AGAIN=1`.
 
 The settlement asset is a Settings field. Swapping the mock token for preprod USDCx (`31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf66` / `5553444378`) is a Settings update, not a code change.
 
