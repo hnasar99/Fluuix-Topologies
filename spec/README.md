@@ -1,25 +1,12 @@
-# Protocol specification
+# Especificación
 
-This folder holds the **specification** of fluuix-topologies: what the protocol
-does and why it is safe, written as plain text (Markdown) for people to read.
-Nothing in it is executed or built.
+Texto para leer. Nada de esta carpeta se ejecuta.
 
-Use it to design a change before writing validators, and to review changes
-against: if the code and the spec disagree, one of them is wrong.
+El protocolo que está construido es el netting multilateral. El anillo queda
+como diseño, sin contrato.
 
-## Conventions
+## Documentos
 
-- One document per protocol or feature (e.g. `giftcard.md`). Add new ones next
-  to it and list them below.
-- Each document describes **actors**, **assets**, **validators** (parameters,
-  datum, redeemer, and the rules they enforce), **transactions** (inputs,
-  outputs, mint), and the **invariants** the protocol must keep.
-- Keep the spec in step with the code: a pull request that changes a validator
-  updates its spec in the same change.
-- Formal, machine-checked specifications belong to the formal-methods
-  component, not here. This folder is the human-readable source of intent.
-
-## Documents
-
-- [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+- [`netting.md`](netting.md): obligaciones, Settings, la regla de conservación
+  y el token mock.
+- [`anillo.md`](anillo.md): la tanda empresarial. No está implementada.
