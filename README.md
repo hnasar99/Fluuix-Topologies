@@ -6,6 +6,8 @@ Built for the AlwaysTrue Cardano DevX Hackathon 2026 by **Hernán Nasar** (Fluui
 
 Repository: <https://github.com/hnasar99/Fluuix-Topologies>
 
+This repository was formerly named TreasuryBox-Cardano. It was renamed to Fluuix-Topologies on 12 Dec 2026.
+
 The Radar is a demo. Its books are synthetic and the token it settles is a mock with no value.
 
 ## What it does
