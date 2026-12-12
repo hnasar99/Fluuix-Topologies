@@ -51,13 +51,15 @@ pub type ObligationDatum {
   due: Int,
 }
 
-/// One obligation minted in this transaction.
+/// Mint redeemer. `Mint` is one new obligation; `Burn` only destroys NFTs
+/// already locked at the script (the spend handler decides which ones).
 ///
 /// The NFT name is `blake2b_256(seed)`, so each seed UTxO can mint one name,
-/// and a UTxO can be spent only once.
-pub type ObligationMint {
-  out_ix: Int,
-  seed: OutputReference,
+/// and a UTxO can be spent only once. `Mint` is the first constructor, so its
+/// data is `Constr(0, [out_ix, seed])`.
+pub type ObligationMintRedeemer {
+  Mint { out_ix: Int, seed: OutputReference }
+  Burn
 }
 
 pub type ObligationAction {

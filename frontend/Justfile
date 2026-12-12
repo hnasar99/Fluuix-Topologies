@@ -1,0 +1,11 @@
+# Radar de red. Long-running; not part of the top-level `just build` / `just test`.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+    @node ../off-chain/scripts/bundle-blueprint.mjs
+
+serve: _install
+    npm run dev
+
+build: _install
+    npm run build

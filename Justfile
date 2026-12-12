@@ -49,3 +49,15 @@ clean:
     just -f devnet/Justfile clean
     rm -f blueprint/plutus.json
     @echo '{{BOLD + GREEN}}✓ Clean complete{{NORMAL}}'
+
+# Radar de red. Long-running; not part of `just build` or `just test`.
+frontend:
+    @just -f frontend/Justfile serve
+
+# Fund the demo companies, deploy, and register the ring. Needs a devnet or Blockfrost.
+demo:
+    @just -f off-chain/Justfile demo
+
+# Measure how many parties fit in one settlement. Needs a running devnet.
+measure:
+    @just -f off-chain/Justfile measure

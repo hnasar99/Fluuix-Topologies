@@ -1,0 +1,253 @@
+// Deploy, register and settle. Takes wallets and a builder so it can run in
+// Node or, for the demo button, in the browser. No filesystem.
+
+import { YaciProvider, type IFetcher, type MeshWallet, type TxBuilder, type UTxO } from "@meshsdk/core";
+
+import {
+  compileScripts,
+  confirmed,
+  excludedRefs,
+  holding,
+  keyCredential,
+  launchNetworkParts,
+  minReceipt,
+  mintMockParts,
+  outputAddress,
+  pickSeed,
+  quantityOf,
+  registerNettingParts,
+  registerObligationParts,
+  settlementParts,
+  submitParts,
+  utxoRef,
+  waitForUtxos,
+  type Deployment,
+  type TokenLeg,
+} from "./protocol.js";
+
+export type Party = {
+  id: string;
+  wallet: MeshWallet;
+  address: string;
+};
+
+export type RegisteredObligation = {
+  txHash: string;
+  utxo: UTxO;
+  debtor: string;
+  creditor: string;
+  amount: bigint;
+  due: bigint;
+};
+
+export async function fund(provider: IFetcher, address: string, ada: string): Promise<void> {
+  if (!(provider instanceof YaciProvider)) return;
+  await provider.addressTopup(address, ada);
+  await waitForUtxos(provider, address, 1);
+}
+
+export async function freshUtxos(provider: IFetcher, address: string): Promise<UTxO[]> {
+  return waitForUtxos(provider, address, 1);
+}
+
+export async function deployNetwork(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  operator: MeshWallet;
+  networkId: 0 | 1;
+  feeCapBps?: number;
+  maxParties?: number;
+}): Promise<{ deployment: Deployment; settingsTx: string; settings: UTxO }> {
+  const operatorAddress = await input.operator.getChangeAddress();
+  const utxos = await freshUtxos(input.provider, operatorAddress);
+  const seed = pickSeed(utxos);
+  const operator = keyCredential(operatorAddress);
+  const scripts = compileScripts(utxoRef(seed), operator, operatorAddress, input.networkId, {
+    feeCapBps: input.feeCapBps,
+    maxParties: input.maxParties,
+  });
+  const settingsTx = await submitParts(
+    input.builder,
+    input.provider,
+    launchNetworkParts(scripts, seed, input.networkId),
+    input.operator,
+    [input.operator],
+  );
+  const settings = await outputAt(input.provider, settingsTx, scripts.deployment.settingsAddress);
+  const registerTx = await submitParts(
+    input.builder,
+    input.provider,
+    registerNettingParts(scripts.deployment),
+    input.operator,
+    [input.operator],
+  );
+  await confirmed(input.provider, registerTx);
+  return { deployment: scripts.deployment, settingsTx, settings };
+}
+
+export async function mintMock(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  operator: MeshWallet;
+  deployment: Deployment;
+  payments: { address: string; amount: bigint }[];
+}): Promise<string> {
+  return submitParts(
+    input.builder,
+    input.provider,
+    mintMockParts(input.deployment, input.payments),
+    input.operator,
+    [input.operator],
+  );
+}
+
+export async function registerObligation(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  operator: MeshWallet;
+  deployment: Deployment;
+  settings: UTxO;
+  debtor: Party;
+  creditor: Party;
+  amount: bigint;
+  due: bigint;
+}): Promise<RegisteredObligation> {
+  const operatorAddress = await input.operator.getChangeAddress();
+  const seed = pickSeed(await freshUtxos(input.provider, operatorAddress));
+  const txHash = await submitParts(
+    input.builder,
+    input.provider,
+    registerObligationParts({
+      deployment: input.deployment,
+      settings: input.settings,
+      debtor: keyCredential(input.debtor.address),
+      creditor: keyCredential(input.creditor.address),
+      amount: input.amount,
+      due: input.due,
+      seed,
+    }),
+    input.operator,
+    [input.operator, input.debtor.wallet, input.creditor.wallet],
+  );
+  const utxo = await outputAt(input.provider, txHash, input.deployment.obligationAddress);
+  return {
+    txHash,
+    utxo,
+    debtor: input.debtor.id,
+    creditor: input.creditor.id,
+    amount: input.amount,
+    due: input.due,
+  };
+}
+
+export type SettlePlan = {
+  debtorId: string;
+  pay: bigint;
+  receipts: { id: string; amount: bigint }[];
+  fee: bigint;
+};
+
+/** Nets of a batch, in whole tokens. One negative position is the payer of the batch. */
+export function planSettlement(
+  items: { debtor: string; creditor: string; amount: bigint }[],
+  feeCapBps: number,
+): SettlePlan {
+  const nets = new Map<string, bigint>();
+  const add = (id: string, delta: bigint) => nets.set(id, (nets.get(id) ?? 0n) + delta);
+  for (const item of items) {
+    add(item.creditor, item.amount);
+    add(item.debtor, -item.amount);
+  }
+  const debtors = [...nets.entries()].filter(([, net]) => net < 0n);
+  if (debtors.length !== 1) {
+    throw new Error("This demo settles a batch with a single net debtor.");
+  }
+  const pay = -debtors[0]![1];
+  const receipts = [...nets.entries()]
+    .filter(([, net]) => net > 0n)
+    .map(([id, net]) => ({ id, amount: minReceipt(net, feeCapBps) }));
+  const paid = receipts.reduce((sum, item) => sum + item.amount, 0n);
+  return { debtorId: debtors[0]![0], pay, receipts, fee: pay - paid };
+}
+
+/** A batch whose every net is zero: nothing of the settlement asset has to move. */
+export async function settleFlat(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  deployment: Deployment;
+  settings: UTxO;
+  obligations: UTxO[];
+}): Promise<string> {
+  return submitParts(
+    input.builder,
+    input.provider,
+    settlementParts({
+      deployment: input.deployment,
+      settings: input.settings,
+      obligations: input.obligations,
+      debtors: [],
+      legs: [],
+      receipts: [],
+    }),
+    input.payer,
+    [input.payer],
+  );
+}
+
+export async function settleBatch(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  deployment: Deployment;
+  settings: UTxO;
+  obligations: RegisteredObligation[];
+  parties: Party[];
+}): Promise<string> {
+  const plan = planSettlement(input.obligations, input.deployment.feeCapBps);
+  const debtor = input.parties.find((party) => party.id === plan.debtorId);
+  if (!debtor) throw new Error(`No wallet for debtor ${plan.debtorId}`);
+  const unit = input.deployment.mockPolicy + input.deployment.mockTokenName;
+  const utxos = await freshUtxos(input.provider, debtor.address);
+  const payment = holding(utxos, unit);
+  if (!payment) throw new Error(`${debtor.id} holds none of the mock token`);
+  const leg: TokenLeg = {
+    utxo: payment,
+    address: debtor.address,
+    hold: quantityOf(payment, unit),
+    pay: plan.pay,
+    lovelace: quantityOf(payment, "lovelace"),
+  };
+  const addressOf = (id: string) => {
+    const party = input.parties.find((item) => item.id === id);
+    if (!party) throw new Error(`No wallet for ${id}`);
+    return party.address;
+  };
+  const receipts = [
+    ...plan.receipts.map((item) => ({ address: addressOf(item.id), amount: item.amount })),
+    { address: input.deployment.operatorAddress, amount: plan.fee },
+  ];
+  return submitParts(
+    input.builder,
+    input.provider,
+    settlementParts({
+      deployment: input.deployment,
+      settings: input.settings,
+      obligations: input.obligations.map((item) => item.utxo),
+      debtors: [keyCredential(debtor.address)],
+      legs: [leg],
+      receipts,
+    }),
+    input.payer,
+    [input.payer, debtor.wallet],
+    excludedRefs([payment]),
+  );
+}
+
+async function outputAt(provider: IFetcher, txHash: string, address: string): Promise<UTxO> {
+  await confirmed(provider, txHash);
+  const utxos = await provider.fetchUTxOs(txHash);
+  const hit = utxos.find((utxo) => outputAddress(utxo) === address);
+  if (!hit) throw new Error(`Transaction ${txHash} has no output at ${address}`);
+  return hit;
+}

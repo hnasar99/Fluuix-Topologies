@@ -23,45 +23,32 @@ use fixture.{
 }
 use logic.{nft_name, read_config}
 use types.{
-  AssetId, Cancel, ObligationAction, ObligationDatum, ObligationMint, Settle,
+  AssetId, Burn, Cancel, Mint, ObligationAction, ObligationDatum,
+  ObligationMintRedeemer, Settle,
 }
 
 validator obligation(
   settings_policy: PolicyId,
   settings_token_name: AssetName,
 ) {
-  mint(redeemer: ObligationMint, policy_id: PolicyId, self: Transaction) {
-    let config = read_config(self, settings_policy, settings_token_name)
-    let name = nft_name(redeemer.seed)
-    expect [Pair(minted_name, qty)] = self.mint
-      |> tokens(policy_id)
-      |> dict.to_pairs()
-    expect Some(output) = list.at(self.outputs, redeemer.out_ix)
-    expect  
-        Output {
-          address,
-          value,
-          datum: InlineDatum(raw),
-          reference_script: None,
-        }
-      = output
-    expect datum: ObligationDatum = raw
-    let seed_spent = list.any(
-      self.inputs,
-      fn(input) { input.output_reference == redeemer.seed },
-    )
-    and {
-      qty == 1,
-      minted_name == name,
-      seed_spent,
-      address.payment_credential == Script(policy_id),
-      has_nft_strict(value, policy_id, name),
-      datum.amount > 0,
-      datum.debtor != datum.creditor,
-      datum.asset == config.settlement_asset,
-      datum.due >= 0,
-      is_authorized(datum.debtor, self.extra_signatories, self.withdrawals),
-      is_authorized(datum.creditor, self.extra_signatories, self.withdrawals),
+  mint(redeemer: ObligationMintRedeemer, policy_id: PolicyId, self: Transaction) {
+    when redeemer is {
+      Mint { out_ix, seed } ->
+        mint_one(
+          self,
+          settings_policy,
+          settings_token_name,
+          policy_id,
+          out_ix,
+          seed,
+        )
+      Burn ->
+        list.all(
+          self.mint
+            |> tokens(policy_id)
+            |> dict.to_pairs(),
+          fn(pair) { pair.2nd < 0 },
+        )
     }
   }
 
@@ -85,6 +72,43 @@ validator obligation(
 
   else(_) {
     fail
+  }
+}
+
+fn mint_one(
+  self: Transaction,
+  settings_policy: PolicyId,
+  settings_token_name: AssetName,
+  policy_id: PolicyId,
+  out_ix: Int,
+  seed: OutputReference,
+) -> Bool {
+  let config = read_config(self, settings_policy, settings_token_name)
+  let name = nft_name(seed)
+  expect [Pair(minted_name, qty)] = self.mint
+    |> tokens(policy_id)
+    |> dict.to_pairs()
+  expect Some(output) = list.at(self.outputs, out_ix)
+  expect  
+      Output { address, value, datum: InlineDatum(raw), reference_script: None }
+    = output
+  expect datum: ObligationDatum = raw
+  let seed_spent = list.any(
+    self.inputs,
+    fn(input) { input.output_reference == seed },
+  )
+  and {
+    qty == 1,
+    minted_name == name,
+    seed_spent,
+    address.payment_credential == Script(policy_id),
+    has_nft_strict(value, policy_id, name),
+    datum.amount > 0,
+    datum.debtor != datum.creditor,
+    datum.asset == config.settlement_asset,
+    datum.due >= 0,
+    is_authorized(datum.debtor, self.extra_signatories, self.withdrawals),
+    is_authorized(datum.creditor, self.extra_signatories, self.withdrawals),
   }
 }
 
@@ -167,7 +191,7 @@ test mints_when_both_parties_authorize() {
   obligation.mint(
     settings_policy,
     settings_name,
-    ObligationMint { out_ix: 0, seed: ref(7) },
+    Mint { out_ix: 0, seed: ref(7) },
     obligation_policy,
     mint_tx(mock_asset, [hash_a, hash_b], True),
   )
@@ -177,7 +201,7 @@ test fails_to_mint_without_the_creditor() fail {
   obligation.mint(
     settings_policy,
     settings_name,
-    ObligationMint { out_ix: 0, seed: ref(7) },
+    Mint { out_ix: 0, seed: ref(7) },
     obligation_policy,
     mint_tx(mock_asset, [hash_a], True),
   )
@@ -187,7 +211,7 @@ test fails_to_mint_the_wrong_asset() fail {
   obligation.mint(
     settings_policy,
     settings_name,
-    ObligationMint { out_ix: 0, seed: ref(7) },
+    Mint { out_ix: 0, seed: ref(7) },
     obligation_policy,
     mint_tx(
       AssetId { policy: mock_policy, name: "NOPE" },
@@ -201,7 +225,7 @@ test fails_to_mint_without_the_seed() fail {
   obligation.mint(
     settings_policy,
     settings_name,
-    ObligationMint { out_ix: 0, seed: ref(7) },
+    Mint { out_ix: 0, seed: ref(7) },
     obligation_policy,
     mint_tx(mock_asset, [hash_a, hash_b], False),
   )
@@ -291,4 +315,20 @@ test fails_to_cancel_with_one_signature() fail {
 
 test fails_to_cancel_without_burning_the_nft() fail {
   spent(Cancel, [hash_a, hash_b], False)
+}
+
+test burn_redeemer_only_destroys_nfts() {
+  let tx = Transaction {
+    ..placeholder,
+    mint: from_asset(obligation_policy, #"ab", -1),
+  }
+  obligation.mint(settings_policy, settings_name, Burn, obligation_policy, tx)
+}
+
+test fails_when_the_burn_redeemer_mints() fail {
+  let tx = Transaction {
+    ..placeholder,
+    mint: from_asset(obligation_policy, #"ab", 1),
+  }
+  obligation.mint(settings_policy, settings_name, Burn, obligation_policy, tx)
 }

@@ -351,6 +351,15 @@ test prop_positions_sum_to_zero(
   sum_positions(positions(obs)) == 0
 }
 
+test nft_name_matches_the_offchain_vector() {
+  let seed =
+    OutputReference {
+      transaction_id: #"0000000000000000000000000000000000000000000000000000000000000000",
+      output_index: 1,
+    }
+  nft_name(seed) == #"53ab70c9205987ccac8cec0d5793acbeb1a810051e8dfb45bd579d13b8b2bba8"
+}
+
 test prop_exact_net_satisfies_a_zero_fee(amount via amount_fuzzer()) {
   // A creditor paid exactly `net`, and a debtor paying exactly `|net|`,
   // are inside a zero fee cap. The haircut only shrinks the creditor's floor.
