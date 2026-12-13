@@ -397,15 +397,40 @@ export type SubmitExtras = {
   topUpCollateral?: boolean;
 };
 
-export async function submitParts(
+let submitHook: ((hash: string) => void) | null = null;
+
+/** The demo API sets this to stream "submitted" before the block confirms. One run at a time per instance. */
+export function setSubmitHook(hook: ((hash: string) => void) | null): void {
+  submitHook = hook;
+}
+
+export function notifySubmitted(hash: string): void {
+  try {
+    submitHook?.(hash);
+  } catch {
+    // A listener must never break a transaction.
+  }
+}
+
+/** A built transaction, with its resolved inputs, outputs and redeemers. */
+export type Built = Awaited<ReturnType<TxBuilder["build"]>>;
+
+/**
+ * Build, sign and submit without waiting for a block. after lists
+ * transactions built before this one that the provider may not know yet: their
+ * inputs are not selected again and their change and outputs can be spent, so
+ * a tx can spend the unconfirmed output of the previous one.
+ */
+export async function buildAndSubmit(
   builder: TxBuilder,
-  provider: IFetcher,
   parts: unknown[],
   payer: MeshWallet,
   signers: MeshWallet[],
   canSelect?: (utxo: { txHash: string; outputIndex: number }) => boolean,
   extras?: SubmitExtras,
-): Promise<string> {
+  after?: Built[],
+  hooks?: { onBuilt?: (built: Built) => void; onSubmitted?: (built: Built) => void },
+): Promise<Built> {
   const paying = extras?.changeAddress
     ? { changeAddress: extras.changeAddress, utxos: extras.utxos ?? (await payer.getUtxos()) }
     : payer;
@@ -414,7 +439,9 @@ export async function submitParts(
     canSelect,
     collateralReturn: extras?.collateralReturn,
     topUpCollateral: extras?.topUpCollateral,
+    ...(after && after.length ? { after: after as never } : {}),
   });
+  hooks?.onBuilt?.(built);
   const signersOnce = [...new Set(signers)];
   await built.sign({ signers: signersOnce, partial: false });
   try {
@@ -424,6 +451,21 @@ export async function submitParts(
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes('"status":404')) throw error;
   }
+  hooks?.onSubmitted?.(built);
+  return built;
+}
+
+export async function submitParts(
+  builder: TxBuilder,
+  provider: IFetcher,
+  parts: unknown[],
+  payer: MeshWallet,
+  signers: MeshWallet[],
+  canSelect?: (utxo: { txHash: string; outputIndex: number }) => boolean,
+  extras?: SubmitExtras,
+): Promise<string> {
+  const built = await buildAndSubmit(builder, parts, payer, signers, canSelect, extras);
+  notifySubmitted(built.txHash);
   await confirmed(provider, built.txHash);
   return built.txHash;
 }

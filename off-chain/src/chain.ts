@@ -20,12 +20,24 @@ import {
   registerNettingParts,
   registerObligationParts,
   settlementParts,
+  buildAndSubmit,
   submitParts,
   utxoRef,
   waitForUtxos,
+  type Built,
   type Deployment,
   type TokenLeg,
 } from "./protocol.js";
+
+/** Context of a transaction chained after others that are not confirmed yet. */
+export type ChainCtx = {
+  /** Transactions built earlier in the same plan. */
+  after: Built[];
+  /** Live UTxOs of an address with the earlier transactions applied (spent removed, outputs added). */
+  utxosAt: (address: string) => Promise<UTxO[]>;
+  onBuilt?: (built: Built) => void;
+  onSubmitted?: (built: Built) => void;
+};
 
 export type Party = {
   id: string;
@@ -263,11 +275,41 @@ export async function settleBatch(input: {
   obligations: RegisteredObligation[];
   parties: Party[];
 }): Promise<string> {
+  const prepared = await prepareSettle(input);
+  return submitParts(input.builder, input.provider, prepared.parts, input.payer, prepared.signers, prepared.canSelect);
+}
+
+/** Settlement sent without waiting for a block, spending outputs of unconfirmed transactions. */
+export async function settleBatchChained(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  deployment: Deployment;
+  settings: UTxO;
+  obligations: RegisteredObligation[];
+  parties: Party[];
+  chain: ChainCtx;
+}): Promise<Built> {
+  const prepared = await prepareSettle(input, input.chain);
+  return buildAndSubmit(input.builder, prepared.parts, input.payer, prepared.signers, prepared.canSelect, undefined, input.chain.after, input.chain);
+}
+
+async function prepareSettle(
+  input: {
+    provider: IFetcher;
+    payer: MeshWallet;
+    deployment: Deployment;
+    settings: UTxO;
+    obligations: RegisteredObligation[];
+    parties: Party[];
+  },
+  chain?: ChainCtx,
+) {
   const plan = planSettlement(input.obligations, input.deployment.feeCapBps);
   const debtor = input.parties.find((party) => party.id === plan.debtorId);
   if (!debtor) throw new Error(`No wallet for debtor ${plan.debtorId}`);
   const unit = input.deployment.mockPolicy + input.deployment.mockTokenName;
-  const utxos = await freshUtxos(input.provider, debtor.address);
+  const utxos = chain ? await chain.utxosAt(debtor.address) : await freshUtxos(input.provider, debtor.address);
   const payment = holding(utxos, unit);
   if (!payment) throw new Error(`${debtor.id} holds none of the mock token`);
   const leg: TokenLeg = {
@@ -286,10 +328,8 @@ export async function settleBatch(input: {
     ...plan.receipts.map((item) => ({ address: addressOf(item.id), amount: item.amount })),
     { address: input.deployment.operatorAddress, amount: plan.fee },
   ];
-  return submitParts(
-    input.builder,
-    input.provider,
-    settlementParts({
+  return {
+    parts: settlementParts({
       deployment: input.deployment,
       settings: input.settings,
       obligations: input.obligations.map((item) => item.utxo),
@@ -297,10 +337,9 @@ export async function settleBatch(input: {
       legs: [leg],
       receipts,
     }),
-    input.payer,
-    [input.payer, debtor.wallet],
-    excludedRefs([payment]),
-  );
+    signers: [input.payer, debtor.wallet],
+    canSelect: excludedRefs([payment]),
+  };
 }
 
 export async function outputAt(provider: IFetcher, txHash: string, address: string): Promise<UTxO> {

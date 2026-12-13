@@ -6,6 +6,7 @@ import { renderLive } from "./live.js";
 import { connected, lastState, onLive, startPolling } from "./net.js";
 import { renderRadar } from "./radar.js";
 import { renderRerun } from "./rerun.js";
+import { mountRunning } from "./running.js";
 import { renderTopologies } from "./topoview.js";
 import { badge, time } from "./ui.js";
 
@@ -50,12 +51,14 @@ function shell(): void {
     </div>
   </header>
   <nav class="tabs" role="tablist">${VIEWS.map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${t(view.label)}</a>`).join("")}</nav>
+  <section id="running" class="running" aria-live="polite"></section>
   <main id="view"></main>
   <footer class="foot">${t("foot")}</footer>`;
   app!.querySelectorAll<HTMLButtonElement>(".lang button").forEach((button) =>
     button.addEventListener("click", () => {
       setLang(button.dataset.lang === "es" ? "es" : "en");
       shell();
+      mountRunning();
       route();
     }),
   );
@@ -70,6 +73,7 @@ function route(): void {
 }
 
 shell();
+mountRunning();
 window.addEventListener("hashchange", route);
 route();
 onLive(() => {

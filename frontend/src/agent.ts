@@ -6,6 +6,7 @@ import { checkCapital, type Selection, type TopologyStep } from "../../off-chain
 import { act } from "./api.js";
 import { lang, t, type Key } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh } from "./net.js";
+import { applyEvent, planWithViews, viewHtml, type PlanState } from "./utxoview.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, SIMULATED, txLink } from "./ui.js";
 
 const KIND_LABEL: Record<TopologyStep["kind"], Key> = {
@@ -95,7 +96,14 @@ async function execute(instruction: string, selection: Selection, state: LiveSta
     const before = snapshot(state);
     // The server runs the same selector on the state it reads, rechecks the
     // mandate caps and the allowlist, signs and submits.
+    let plan: PlanState | undefined;
+    const planBox = el("div", "plan-box");
+    actions.append(planBox);
     const done = await act({ action: "agent", instruction, lang: lang() }, (event) => {
+      if (event.type === "batches" || event.type === "tx" || event.type === "batch") {
+        plan = applyEvent(plan, event);
+        planBox.innerHTML = planWithViews(plan);
+      }
       if (event.type !== "step") return;
       const slot = box.querySelector(`#tx-${event.index}`);
       if (!slot) return;
@@ -115,14 +123,30 @@ async function execute(instruction: string, selection: Selection, state: LiveSta
         "result",
         `<h3>${t("agent.result")}</h3>
          ${done.error ? `<p class="neg">${esc(done.error)}</p>` : ""}
-         <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash)).join("<br>") : t("agent.noTx")}</p>
+         <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash) + viewHtml(hash)).join("") : t("agent.noTx")}</p>
          <div class="two"><div><h4>${t("agent.walletsMock")}</h4>${compareTable(before.wallets, after.wallets, nameOf)}</div>
          <div><h4>${t("agent.mandatesMock")}</h4>${compareTable(before.mandates, after.mandates, nameOf)}</div></div>`,
       ),
     );
     status.textContent = done.error ? t("agent.doneErr") : t("agent.done");
+    if (done.error) retry(instruction, selection, state, box, actions, button);
   } catch (error) {
     status.className = "neg";
     status.textContent = errorText(error);
+    retry(instruction, selection, state, box, actions, button);
   }
+}
+
+/** A failed run can be sent again: the server plans on the live state, so steps that already landed are not repeated. */
+function retry(instruction: string, selection: Selection, state: LiveState, box: HTMLElement, actions: HTMLElement, button: HTMLButtonElement): void {
+  button.disabled = false;
+  button.textContent = t("agent.retry");
+  actions.querySelector(".retry-note")?.remove();
+  actions.append(el("p", "muted small retry-note", t("agent.retryNote")));
+  const fresh = button.cloneNode(true) as HTMLButtonElement;
+  button.replaceWith(fresh);
+  fresh.addEventListener("click", () => {
+    actions.querySelector(".retry-note")?.remove();
+    void execute(instruction, selection, state, box, actions);
+  });
 }
