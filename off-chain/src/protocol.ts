@@ -382,6 +382,21 @@ export function settlementParts(input: {
   return parts;
 }
 
+export type SubmitExtras = {
+  /**
+   * Send leftover lovelace here instead of the payer's own address. A mandate
+   * spend rejects every key output, so settlement change has to land on the
+   * script.
+   */
+  changeAddress?: string;
+  /** UTxOs the builder may spend for the fee. Defaults to the payer wallet. */
+  utxos?: UTxO[];
+  /** `false` omits the collateral-return output, which would be a key address. */
+  collateralReturn?: boolean;
+  /** `false` keeps the builder from adding collateral inputs of its own. */
+  topUpCollateral?: boolean;
+};
+
 export async function submitParts(
   builder: TxBuilder,
   provider: IFetcher,
@@ -389,8 +404,17 @@ export async function submitParts(
   payer: MeshWallet,
   signers: MeshWallet[],
   canSelect?: (utxo: { txHash: string; outputIndex: number }) => boolean,
+  extras?: SubmitExtras,
 ): Promise<string> {
-  const built = await builder.build(parts as never, { payer, canSelect });
+  const paying = extras?.changeAddress
+    ? { changeAddress: extras.changeAddress, utxos: extras.utxos ?? (await payer.getUtxos()) }
+    : payer;
+  const built = await builder.build(parts as never, {
+    payer: paying,
+    canSelect,
+    collateralReturn: extras?.collateralReturn,
+    topUpCollateral: extras?.topUpCollateral,
+  });
   const signersOnce = [...new Set(signers)];
   await built.sign({ signers: signersOnce, partial: false });
   try {

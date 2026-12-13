@@ -23,6 +23,8 @@ off-chain/.env
 frontend/.env
 deployment.json
 frontend/public/deployment.json
+# Runtime keystore for the local agent demo. Brewed devnet keys, never a real mnemonic.
+agents/.demo-state.json
 
 # IDE
 .idea/

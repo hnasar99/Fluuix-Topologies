@@ -303,7 +303,7 @@ export async function settleBatch(input: {
   );
 }
 
-async function outputAt(provider: IFetcher, txHash: string, address: string): Promise<UTxO> {
+export async function outputAt(provider: IFetcher, txHash: string, address: string): Promise<UTxO> {
   await confirmed(provider, txHash);
   for (let attempt = 0; attempt < 30; attempt += 1) {
     try {
