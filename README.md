@@ -157,6 +157,20 @@ On 13 Dec 2026 the MCP demo opened a mandate for Andes, Sur and Pampeana on the 
 | Register Pampeana → Andes, 70 | [`9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09`](https://preprod.cardanoscan.io/transaction/9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09) |
 | Settlement | [`3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00`](https://preprod.cardanoscan.io/transaction/3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00) |
 
+### Renewing the mandates
+
+The Andes, Sur and Pampeana mandates were opened with an expiry of 20 Dec 2026 (00:24 UTC). On 13 Dec 2026 they were renewed to **31 Jan 2027 (23:59 UTC)** without redeploying anything: the expiry lives in the mandate's inline datum, not in the script parameters, so the script hashes, addresses, NFTs and the Capital allowlist (which names the other mandates' script hashes) are unchanged. `agent_mandate` lets the owner key spend the mandate with the `Owner` redeemer and recreate it with any datum as long as the NFT stays on the script, so no validator change was needed. Preprod, mock token only.
+
+One transaction per mandate, signed by the owner key (the published demo wallet), spends the NFT output together with the capital receipts that carry a datum and recreates a single NFT output with the same terms and the new expiry. Caps, spent counter, period, allowlist, owner and agent are untouched; the mock token and tADA are conserved (receipts are folded into the NFT output). Outputs that earlier fee leftovers left without a datum cannot be spent by the validator and stay where they are. The code is [`off-chain/src/renew.ts`](off-chain/src/renew.ts) with its CLI [`renewCli.ts`](off-chain/src/renewCli.ts) (`npx tsx src/renewCli.ts 2027-01-31T23:59:00Z [--dry] [andes sur pampeana]`).
+
+| Mandate | Renewal transaction (13 Dec 2026) |
+| --- | --- |
+| Andes | [`7ee029b2…`](https://preprod.cardanoscan.io/transaction/7ee029b24b41fd4bcdf0af4adb5d10a4ed33c254664fceb84ae7c3947705f1a4) |
+| Sur | [`fae95b2d…`](https://preprod.cardanoscan.io/transaction/fae95b2d4f0b8d0c8a20666c4569f3bf5d58c89e15ad60963401f4e2e162a12d) |
+| Pampeana | [`42a782d7…`](https://preprod.cardanoscan.io/transaction/42a782d746f6eea8a1f25d9b2995bd7fd468a05e16aaa9311a5d88aaec74fb57) |
+
+After the renewal, through the public deployment: a Capital split of 40 from Andes to Sur and Pampeana ([`022c4c61…`](https://preprod.cardanoscan.io/transaction/022c4c61c826e6cc9ecf5b44d35ac439f69d8700078afb549731939cbe8ff9f9)), and a "Run it again" ring of 100 / 80 / 70 with settlement ([`fcf1f3c6…`](https://preprod.cardanoscan.io/transaction/fcf1f3c6f03b82b3d0bfbb5918d4cad770dab316857242ba2b1888e28c6d1e5f), [`3d4aa7ce…`](https://preprod.cardanoscan.io/transaction/3d4aa7ce02f31b44f5a76fa8ee74e0652c319850dbac6eab1fafac6e4b269f25), [`5a887eea…`](https://preprod.cardanoscan.io/transaction/5a887eea020222804cd64a7538ad494b3a4ed5aa5df3ec46bff5c612b19ba183), settlement [`222033c2…`](https://preprod.cardanoscan.io/transaction/222033c274aa3063ba1ef97770971b05e774e7af5302d37f334415f6a17e99ea)).
+
 ## Live demo
 
 **<https://fluuix-topologies.vercel.app>**: Cardano **preprod testnet**, a **mock token** with no value, fictitious companies (**synthetic data**).
@@ -221,7 +235,7 @@ Guards on the signing endpoint:
 Limits, stated plainly:
 
 - **The signing keys are the mandate owner keys, and they are the published demo wallets** in [`off-chain/src/demoWallets.ts`](off-chain/src/demoWallets.ts) (preprod, worth nothing). The separate agent keys of the preprod mandates were lost, so the agent-key path is not exercised on preprod; for `Capital` the validator accepts the owner or the agent key, with the same caps and allowlist. Because the keys are public, anyone could sign with them outside this API: what protects the funds is the on-chain mandate (caps of 1,000,000 mock per tx and per period, the allowlist of mandate scripts, expiry), not key secrecy.
-- The preprod mandates expire on **20 Dec 2026 (00:24 UTC)**. After that, `Capital` and agent settlement are refused on chain and the demo's actions will fail; the reads keep working.
+- The preprod mandates expire on **31 Jan 2027 (23:59 UTC)**; they were renewed in place on 13 Dec 2026 (see *Renewing the mandates*). After that date, `Capital` and agent settlement are refused on chain and the demo's actions will fail; the reads keep working. Testnet and mock token only.
 - Each `Capital` tx brings about 9 tADA from the signer's wallet for the fee and the 2.5 tADA receipts; what is left over stays in the source mandate (with its datum, so the owner can withdraw it). The demo wallets hold a few hundred tADA each, which covers the hackathon.
 - Chaining relies on the node accepting txs that spend outputs still in the mempool; it did on preprod, but a restart or a rollback of an unconfirmed parent would fail the children (they are reported as failed and can be retried). Right after a block, the indexer behind the endpoint can lag a few seconds: a second action that reads a mandate it just spent may be refused by the ledger, and is answered as busy.
 - The lock and the rate limit are per serverless instance; the in-flight panel's mempool and recent lists are global (read from the chain).
