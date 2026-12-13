@@ -1,0 +1,50 @@
+# Off-chain component (MeshJS) — Fluuix Topologies
+# Part of fluuix-topologies
+#
+# @meshsdk/core is pinned exactly in package.json. Since 1.9.2, MeshWallet
+# caches the wallet's UTxOs for 10 s; on 2.x a transaction's submit() clears
+# that cache, as long as the wallet and the contract share one provider object
+# (see src/node.ts). Otherwise a transaction built right after another one
+# spends UTxOs that one already spent ("Unknown transaction input"). Re-run the
+# devnet integration test before bumping it.
+
+# Install dependencies only when needed — node_modules is missing, or
+# package.json changed since the last install. Keeps repeat runs fast and quiet
+# (no npm output at all when deps are already up to date). 
+#`--no-fund --no-audit --loglevel=error` trims npm's noise when it does run.
+# Delete node_modules (or `just clean`) to force a fresh install.
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+# Build the importable library into dist/ (JS + type declarations).
+build: _install
+    @npm run --silent build
+
+test: _install
+    @npm run --silent test
+
+# Status: blueprint and whether the environment can submit.
+dev: _install
+    npm run start
+
+deploy: _install
+    npx tsx src/cli.ts deploy
+
+# Fund the five companies from the deployer, mint mock tokens, register the
+# 10_000 / 8_000 / 7_000 ring, and settle it. Run `just deploy` first.
+pitch: _install
+    npx tsx src/cli.ts pitch
+
+# Create the five demo wallets' UTxOs, mint the mock token, register the ring.
+demo: _install
+    npx tsx src/cli.ts demo
+
+settle: _install
+    npx tsx src/cli.ts settle
+
+# Sweep how many equal-net parties fit in one devnet transaction. Not part of `just test`.
+measure: _install
+    npx tsx src/cli.ts measure
+
+clean:
+    @rm -rf node_modules dist
