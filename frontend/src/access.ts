@@ -100,8 +100,12 @@ export function paintHints(root: ParentNode = document): void {
   ];
   for (const target of targets) {
     const next = target.nextElementSibling;
-    if (next?.classList.contains("code-hint")) next.remove();
+    const has = Boolean(next?.classList.contains("code-hint"));
     const html = codeHint();
-    if (html) target.insertAdjacentHTML("afterend", html);
+    // Only touch the DOM when the hint must appear or disappear: the view is watched
+    // by a MutationObserver, and rewriting an unchanged hint would loop forever.
+    if (!html && has) next!.remove();
+    else if (html && !has) target.insertAdjacentHTML("afterend", html);
+    else if (html && has && next!.outerHTML !== html) next!.outerHTML = html;
   }
 }
