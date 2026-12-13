@@ -1,4 +1,5 @@
 import "./style.css";
+import { onCodeChange, paintHints } from "./access.js";
 
 import { renderAgent } from "./agent.js";
 import { lang, setLang, t, type Key } from "./i18n.js";
@@ -74,6 +75,7 @@ function route(): void {
   const view = VIEWS.find((item) => item.id === id) ?? VIEWS[0]!;
   app!.querySelectorAll<HTMLAnchorElement>(".tabs a").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view.id));
   view.render(app!.querySelector<HTMLElement>("#view")!);
+  paintHints();
   window.scrollTo({ top: 0 });
 }
 
@@ -94,3 +96,17 @@ onLive(() => {
   if (stamp) stamp.textContent = stampText();
 });
 startPolling(20_000);
+// The "Read-only without access code" hint follows the action buttons as views re-render.
+{
+  const view = document.querySelector<HTMLElement>("#view")!;
+  let queued = false;
+  new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      paintHints();
+    });
+  }).observe(view, { childList: true, subtree: true });
+  onCodeChange(() => paintHints());
+}

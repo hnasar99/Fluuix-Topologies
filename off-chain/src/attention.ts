@@ -38,7 +38,8 @@ export type ReasonCode =
   | "DEMO_POLICY_LIMIT"
   | "RATE_LIMITED"
   | "DAILY_CAP"
-  | "SIGNING_DISABLED";
+  | "SIGNING_DISABLED"
+  | "ACCESS_CODE_REQUIRED";
 
 export type Reason = {
   code: ReasonCode;
@@ -94,6 +95,7 @@ export const REASONS: Reason[] = [
   R("RATE_LIMITED", "demo_api", false, ["wait"], ["Rate limited", "Too many actions from this address in 10 minutes.", "Wait a few minutes and re-run."], ["Límite de frecuencia", "Demasiadas acciones desde esta dirección en 10 minutos.", "Esperar unos minutos y reintentar."]),
   R("DAILY_CAP", "demo_api", false, ["wait"], ["Daily cap reached", "The demo reached its daily cap of preprod transactions.", "Wait for 00:00 UTC and re-run."], ["Tope diario", "La demo llegó a su tope diario de transacciones.", "Esperar a las 00:00 UTC y reintentar."]),
   R("SIGNING_DISABLED", "demo_api", false, ["wait"], ["Signing off", "Signing is switched off on this deployment.", "Wait until it is switched on."], ["Firma apagada", "La firma está apagada en este deploy.", "Esperar a que se encienda."]),
+  R("ACCESS_CODE_REQUIRED", "demo_api", false, ["wait"], ["Access code required", "Signing on the public demo needs the demo access code (header x-demo-code). Reads and pre-flight checks stay open.", "Enter code and re-run."], ["Se requiere código de acceso", "Firmar en la demo pública requiere el código de acceso de la demo (header x-demo-code). Las lecturas y los chequeos previos siguen abiertos.", "Ingresar el código y reintentar."]),
 ];
 
 export const reason = (code: ReasonCode): Reason => REASONS.find((item) => item.code === code)!;
@@ -195,6 +197,7 @@ export function classifyError(message: string, preflight: Rejection[] = []): Rea
   if (/rate_limited|Too many actions/i.test(text)) return "RATE_LIMITED";
   if (/daily_cap|daily cap/i.test(text)) return "DAILY_CAP";
   if (/signing_disabled/i.test(text)) return "SIGNING_DISABLED";
+  if (/ACCESS_CODE_REQUIRED|access code/i.test(text)) return "ACCESS_CODE_REQUIRED";
   if (/over_policy|at most \d+ mock/i.test(text)) return "DEMO_POLICY_LIMIT";
   if (/MissingRequiredSigners|MissingVKeyWitnesses|missing.*signat/i.test(text)) return "MISSING_SIGNATURE";
   if (/OutsideValidityInterval|validity interval|ttl/i.test(text)) return "VALIDITY_WINDOW";

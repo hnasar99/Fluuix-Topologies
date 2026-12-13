@@ -231,6 +231,7 @@ Reason codes:
 | `RATE_LIMITED` | Rate limited | Límite de frecuencia | demo_api | mapped from the error | wait: Wait a few minutes and re-run. |
 | `DAILY_CAP` | Daily cap reached | Tope diario | demo_api | mapped from the error | wait: Wait for 00:00 UTC and re-run. |
 | `SIGNING_DISABLED` | Signing off | Firma apagada | demo_api | mapped from the error | wait: Wait until it is switched on. |
+| `ACCESS_CODE_REQUIRED` | Access code required | Se requiere código de acceso | demo_api | mapped from the error | enter code: Enter code and re-run. |
 
 Verified on preprod (13 Dec 2026):
 
@@ -303,7 +304,8 @@ Guards on the signing endpoint:
 - Per IP: 24 requests per 10 minutes. At most 500 mock per action.
 - One action in flight per instance, held until its txs are confirmed (with a start time and a 330 s TTL, so a cut-off function cannot leave it stuck; always released in `finally`), plus a mempool check on the demo addresses, answered with `409 busy` and what is in flight. The txs of one action are chained, so they never trip the lock. The browser retries a busy answer with backoff for up to 90 s while *Running now* shows what it waits for.
 - `GET /api/agent/act` returns what the server knows (the action in flight and the UTxOs it spends, the demo txs in the mempool, the recent ones); the *Running now* panel under the tabs polls it, so it also shows other visitors' txs. The server logs one JSON line per lock, busy, release and error.
-- Daily cap: 80 preprod transactions, counted **on chain** from the demo wallets' history since 00:00 UTC, so it holds across instances.
+- **Access code.** Every signing request to `POST /api/agent/act` (agent, Run it again, capital, register, settle, amend, approving a proposed mandate) needs the header `x-demo-code` equal to the server env `DEMO_ACCESS_CODE` (constant-time compare). Missing or wrong: 401 `ACCESS_CODE_REQUIRED`. The dashboard asks for it in a small modal before the first on-chain action and keeps it in sessionStorage. Reads (`GET`, `/api/bf`) and the pre-flight checks stay open.
+- Daily cap: with the access code, `DAILY_TX_CAP_WITH_CODE` (default 300) preprod transactions per day, counted **on chain** from the demo wallets' history since 00:00 UTC, so it holds across instances. (`DAILY_TX_CAP`, the old cap of 80, no longer applies because signing without the code is refused.)
 - Serverless instances share no memory, so the rate limit and the lock hold per instance. The cross-instance lock is the ledger itself: two transactions that spend the same mandate or wallet UTxO cannot both land, and the loser's error is answered as "busy, retry". No external store (KV/Redis) is used.
 
 Limits, stated plainly:
@@ -328,7 +330,7 @@ vercel env add SIGNING_ENABLED production                    # true, or false to
 vercel deploy --prebuilt --prod
 ```
 
-Optional: `DAILY_TX_CAP` (80), `ACT_PER_IP_PER_10MIN` (24), `MAX_MOCK_PER_ACTION` (500), `LOCK_TTL_SECONDS` (330). The MCP tools `distribute_capital` and `apply_topology` send their executions to the same endpoint when `TOPOLOGIES_API_URL` is set, so there is one place that signs.
+Required for signing: `DEMO_ACCESS_CODE`. Optional: `DAILY_TX_CAP_WITH_CODE` (300), `ACT_PER_IP_PER_10MIN` (24), `MAX_MOCK_PER_ACTION` (500), `LOCK_TTL_SECONDS` (330). The MCP tools `distribute_capital` and `apply_topology` send their executions to the same endpoint when `TOPOLOGIES_API_URL` is set, so there is one place that signs.
 
 ## Live dashboard
 

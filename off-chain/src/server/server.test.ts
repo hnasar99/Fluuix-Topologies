@@ -6,9 +6,12 @@ import { capitalParts, FEE_MARGIN, foldChange, type LiveMandate } from "../capit
 import { DEMO_NAMES } from "../demoNames.js";
 import { DEMO_WALLETS } from "../demoWallets.js";
 import type { PreprodRecord } from "../liveState.js";
-import { makeAgentApi, parseRequest } from "./agentApi.js";
+import { accessCodeMatches, makeAgentApi, parseRequest } from "./agentApi.js";
+
 import { makeBlockfrostProxy, NETTING_STAKE } from "./blockfrostProxy.js";
 import { allow, clientIp, resetLimits } from "./guards.js";
+
+const CODE = "test-code-not-a-secret";
 
 const record = JSON.parse(readFileSync(new URL("../../../frontend/public/preprod.json", import.meta.url), "utf8")) as PreprodRecord;
 const wallet = record.wallets[0]!.address;
@@ -92,7 +95,7 @@ describe("agent API", () => {
 
   it("refuses to sign when the kill switch is off", async () => {
     const api = makeAgentApi({ record, env: { SIGNING_ENABLED: "false", BLOCKFROST_URL: "https://up.example" }, fetchImpl: fakeFetch([]) });
-    const pre = await api.precheck({ action: "agent" }, "1.2.3.4");
+    const pre = await api.precheck({ action: "agent" }, "1.2.3.4", CODE);
     expect(pre.ok).toBe(false);
     if (!pre.ok) expect(pre.status).toBe(503);
   });
@@ -103,8 +106,8 @@ describe("agent API", () => {
     const many = Array.from({ length: 100 }, (_, i) => ({ tx_hash: i.toString(16).padStart(64, "0"), block_time: now }));
     const fetchImpl = (async (url: string) =>
       new Response(JSON.stringify(String(url).includes("/mempool/") ? [] : many), { status: 200 })) as unknown as typeof fetch;
-    const api = makeAgentApi({ record, env: { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example", DAILY_TX_CAP: "80" }, fetchImpl });
-    const pre = await api.precheck({ action: "agent" }, "5.6.7.8");
+    const api = makeAgentApi({ record, env: { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example", DAILY_TX_CAP: "80", DAILY_TX_CAP_WITH_CODE: "80", DEMO_ACCESS_CODE: CODE }, fetchImpl });
+    const pre = await api.precheck({ action: "agent" }, "5.6.7.8", CODE);
     expect(pre.ok).toBe(false);
     if (!pre.ok) expect(pre.body.error).toBe("daily_cap");
   });
@@ -167,14 +170,14 @@ describe("demo names", () => {
 
 describe("locks and busy answers", () => {
   const empty = (async () => new Response("[]", { status: 200 })) as unknown as typeof fetch;
-  const env = { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example" };
+  const env = { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example", DEMO_ACCESS_CODE: CODE };
 
   it("answers 409 busy with what is pending, and clears a stale lock", async () => {
     resetLimits();
     const api = makeAgentApi({ record, env: { ...env, LOCK_TTL_SECONDS: "0.05" }, fetchImpl: empty });
-    const first = await api.precheck({ action: "agent" }, "1.1.1.1");
+    const first = await api.precheck({ action: "agent" }, "1.1.1.1", CODE);
     expect(first.ok).toBe(true); // lock taken, run() not started (as if the function was cut off)
-    const second = await api.precheck({ action: "agent" }, "1.1.1.1");
+    const second = await api.precheck({ action: "agent" }, "1.1.1.1", CODE);
     expect(second.ok).toBe(false);
     if (!second.ok) {
       expect(second.status).toBe(409);
@@ -182,7 +185,7 @@ describe("locks and busy answers", () => {
       expect((second.body as { pending: { inFlight: { action: string } | null } }).pending.inFlight?.action).toBe("agent");
     }
     await new Promise((resolve) => setTimeout(resolve, 80));
-    const third = await api.precheck({ action: "agent" }, "1.1.1.1");
+    const third = await api.precheck({ action: "agent" }, "1.1.1.1", CODE);
     expect(third.ok).toBe(true); // the TTL freed it
   });
 
@@ -192,7 +195,7 @@ describe("locks and busy answers", () => {
     const fetchImpl = (async (url: string) =>
       new Response(JSON.stringify(String(url).includes("/mempool/addresses/") && mempool ? [{ tx_hash: "c".repeat(64) }] : []), { status: 200 })) as unknown as typeof fetch;
     const api = makeAgentApi({ record, env, fetchImpl });
-    const busy = await api.precheck({ action: "agent" }, "2.2.2.2");
+    const busy = await api.precheck({ action: "agent" }, "2.2.2.2", CODE);
     expect(busy.ok).toBe(false);
     if (!busy.ok) {
       expect(busy.body).toMatchObject({ error: "busy", reason: "mempool" });
@@ -200,14 +203,14 @@ describe("locks and busy answers", () => {
     }
     mempool = false;
     // The failed check did not leave a lock behind.
-    const next = await api.precheck({ action: "agent" }, "2.2.2.2");
+    const next = await api.precheck({ action: "agent" }, "2.2.2.2", CODE);
     expect(next.ok).toBe(true);
   }, 15_000);
 
   it("reports the in-flight action and the mempool on GET", async () => {
     resetLimits();
     const api = makeAgentApi({ record, env, fetchImpl: empty });
-    const pre = await api.precheck({ action: "capital", moves: [{ source: "andes", total: 5, split: [{ to: "sur", pct: 100 }] }] }, "3.3.3.3");
+    const pre = await api.precheck({ action: "capital", moves: [{ source: "andes", total: 5, split: [{ to: "sur", pct: 100 }] }] }, "3.3.3.3", CODE);
     expect(pre.ok).toBe(true);
     const status = await api.status();
     expect(status.inFlight).toMatchObject({ action: "capital", step: "building" });
@@ -221,5 +224,92 @@ describe("locks and busy answers", () => {
     expect(parseRequest({ action: "settle", legs: [leg, { debtor: "sur", creditor: "andes", amount: 5 }], registered: [hash, hash] }, 500).action).toBe("settle");
     expect(() => parseRequest({ action: "settle", legs: [leg, leg], registered: [hash] }, 500)).toThrow(/one tx hash per leg/);
     expect(() => parseRequest({ action: "settle", legs: [leg, leg], registered: ["x", hash] }, 500)).toThrow(/64 hex/);
+  });
+});
+
+describe("access code", () => {
+  const empty = (async () => new Response("[]", { status: 200 })) as unknown as typeof fetch;
+  const env = { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example", DEMO_ACCESS_CODE: CODE };
+
+  it("compares in constant time and refuses empty values", () => {
+    expect(accessCodeMatches(CODE, CODE)).toBe(true);
+    expect(accessCodeMatches(" " + CODE + " ", CODE)).toBe(true);
+    expect(accessCodeMatches(CODE + "x", CODE)).toBe(false);
+    expect(accessCodeMatches(CODE.toUpperCase(), CODE)).toBe(false);
+    expect(accessCodeMatches("", "")).toBe(false);
+    expect(accessCodeMatches(undefined, CODE)).toBe(false);
+    expect(accessCodeMatches(CODE, undefined)).toBe(false);
+  });
+
+  it("refuses every signing action without the code or with a wrong one (401 ACCESS_CODE_REQUIRED)", async () => {
+    resetLimits();
+    const api = makeAgentApi({ record, env, fetchImpl: empty });
+    const actions = [
+      { action: "agent" },
+      { action: "rerun", legs: [{ debtor: "andes", creditor: "sur", amount: 1 }, { debtor: "sur", creditor: "andes", amount: 1 }] },
+      { action: "capital", moves: [{ source: "andes", total: 5, split: [{ to: "sur", pct: 100 }] }] },
+      { action: "register", leg: { debtor: "andes", creditor: "sur", amount: 1 } },
+      { action: "amend", mandate: "pampeana", template: "defaults" },
+    ];
+    for (const body of actions) {
+      for (const code of [undefined, "wrong"]) {
+        const pre = await api.precheck(body, "9.9.9.9", code);
+        expect(pre.ok).toBe(false);
+        if (!pre.ok) {
+          expect(pre.status).toBe(401);
+          expect(pre.body.error).toBe("ACCESS_CODE_REQUIRED");
+          expect(JSON.stringify(pre.body)).not.toContain(CODE);
+        }
+      }
+    }
+  });
+
+  it("refuses signing when no code is configured on the server", async () => {
+    resetLimits();
+    const api = makeAgentApi({ record, env: { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example" }, fetchImpl: empty });
+    const pre = await api.precheck({ action: "agent" }, "9.9.9.9", "");
+    expect(pre.ok).toBe(false);
+    if (!pre.ok) expect(pre.body.error).toBe("ACCESS_CODE_REQUIRED");
+  });
+
+  it("with the code, today's count over the old cap of 80 passes, up to DAILY_TX_CAP_WITH_CODE (default 300)", async () => {
+    resetLimits();
+    const now = Math.floor(Date.now() / 1000);
+    const many = (count: number) =>
+      (async (url: string) =>
+        new Response(JSON.stringify(String(url).includes("/mempool/") ? [] : Array.from({ length: count }, (_, i) => ({ tx_hash: i.toString(16).padStart(64, "0"), block_time: now }))), { status: 200 })) as unknown as typeof fetch;
+    const over80 = makeAgentApi({ record, env: { ...env, DAILY_TX_CAP: "80" }, fetchImpl: many(100) });
+    expect((await over80.precheck({ action: "agent" }, "8.8.8.8", CODE)).ok).toBe(true);
+    const over300 = makeAgentApi({ record, env: { ...env, DAILY_TX_CAP_WITH_CODE: "300" }, fetchImpl: many(100) });
+    const pre = await over300.precheck({ action: "agent" }, "8.8.8.7", CODE);
+    // 100 + 3 expected > ... no: 103 < 300, passes
+    expect(pre.ok).toBe(true);
+    const full = makeAgentApi({ record, env, fetchImpl: many(100) });
+    const capped = makeAgentApi({ record, env: { ...env, DAILY_TX_CAP_WITH_CODE: "101" }, fetchImpl: many(100) });
+    const hit = await capped.precheck({ action: "agent" }, "8.8.8.6", CODE);
+    expect(hit.ok).toBe(false);
+    if (!hit.ok) expect(hit.body.error).toBe("daily_cap");
+    void full;
+  });
+
+  it("answers 401 through the HTTP handler when the header is missing, and reads stay open", async () => {
+    resetLimits();
+    const { actHandler } = await import("./node.js");
+    const { createServer } = await import("node:http");
+    const api = makeAgentApi({ record, env, fetchImpl: empty });
+    const server = createServer(actHandler(api));
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const missing = await fetch("http://127.0.0.1:" + port + "/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "agent" }) });
+      expect(missing.status).toBe(401);
+      expect(((await missing.json()) as { error: string }).error).toBe("ACCESS_CODE_REQUIRED");
+      const wrong = await fetch("http://127.0.0.1:" + port + "/", { method: "POST", headers: { "content-type": "application/json", "x-demo-code": "nope" }, body: JSON.stringify({ action: "rerun", legs: [] }) });
+      expect(wrong.status).toBe(401);
+      const read = await fetch("http://127.0.0.1:" + port + "/");
+      expect(read.status).toBe(200);
+    } finally {
+      server.close();
+    }
   });
 });

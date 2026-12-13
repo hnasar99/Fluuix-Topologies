@@ -246,3 +246,9 @@ details.eutxo > summary::-webkit-details-marker { color: var(--muted); }
 .amend-form label.inline { display: inline-flex; margin-right: 12px; }
 .amend-form input[type="number"], .amend-form select { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .amend-form fieldset { border: 1px solid var(--line); border-radius: 6px; }
+
+.code-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
+.code-modal { background: var(--paper, #fff); color: var(--ink, #111); border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 18px 20px; width: min(420px, 100%); display: grid; gap: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); }
+.code-modal h3 { margin: 0; }
+.code-modal input { font: inherit; padding: 8px 10px; border: 1px solid var(--line, #ccc); border-radius: 6px; background: var(--paper, #fff); color: var(--ink, #111); }
+.code-hint { display: inline-block; margin: 4px 0 0 2px; font-size: 0.8em; opacity: 0.75; }

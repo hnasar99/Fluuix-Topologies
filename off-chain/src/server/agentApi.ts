@@ -12,6 +12,8 @@
 // that spend the same mandate or wallet UTxO cannot both land, and the loser's
 // error is answered as "busy, retry".
 
+import { createHash, timingSafeEqual } from "node:crypto";
+
 import { TxBuilder, resolvePaymentKeyHash, type BlockfrostProvider } from "@meshsdk/core";
 
 import { planSettlement, settleBatch, type Party, type RegisteredObligation } from "../chain.js";
@@ -99,7 +101,20 @@ export type ApiEnv = {
   BLOCKFROST_URL?: string;
   BLOCKFROST_PROJECT_ID?: string;
   LOCK_TTL_SECONDS?: string;
+  /** Access code required on every signing request (header x-demo-code). Unset: signing is refused. */
+  DEMO_ACCESS_CODE?: string;
+  /** Daily tx cap that applies to requests with the access code (default 300). */
+  DAILY_TX_CAP_WITH_CODE?: string;
 };
+
+/** Constant-time compare of the given code with the configured one (both hashed first, so lengths do not leak). */
+export function accessCodeMatches(given: string | undefined, expected: string | undefined): boolean {
+  const want = (expected ?? "").trim();
+  const got = (given ?? "").trim();
+  if (!want || !got) return false;
+  const h = (text: string) => createHash("sha256").update(text, "utf8").digest();
+  return timingSafeEqual(h(got), h(want));
+}
 
 export type Precheck =
   | { ok: false; status: number; body: { error: string; message: string; retryAfterSeconds?: number } | BusyBody }
@@ -271,7 +286,8 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
   const upstream = (env.BLOCKFROST_URL ?? "").trim().replace(/\/$/, "");
   const projectId = (env.BLOCKFROST_PROJECT_ID ?? "").trim() || undefined;
   const doFetch = input.fetchImpl ?? fetch;
-  const dailyCap = envNumber(env.DAILY_TX_CAP, 80);
+  // Signing needs the access code, so the cap that applies is the with-code one.
+  const dailyCap = envNumber(env.DAILY_TX_CAP_WITH_CODE, 300);
   // A ring is four requests (three registrations and the settlement).
   const perIp = envNumber(env.ACT_PER_IP_PER_10MIN, 24);
   const maxMock = envNumber(env.MAX_MOCK_PER_ACTION, 500);
@@ -367,7 +383,7 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
           ? 1
           : 3;
 
-  async function precheck(raw: unknown, ip: string): Promise<Precheck> {
+  async function precheck(raw: unknown, ip: string, accessCode?: string): Promise<Precheck> {
     const fail = (status: number, error: string, message: string, retryAfterSeconds?: number): Precheck => ({
       ok: false,
       status,
@@ -375,6 +391,10 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
     });
     try {
       if (!envFlag(env.SIGNING_ENABLED)) return fail(503, "signing_disabled", "Signing is switched off on this deployment (SIGNING_ENABLED).");
+      if (!accessCodeMatches(accessCode, env.DEMO_ACCESS_CODE)) {
+        log("access_code", { result: accessCode ? "wrong" : "missing" });
+        return fail(401, "ACCESS_CODE_REQUIRED", "Access code required to run on-chain. Enter the demo access code.");
+      }
       const request = parseRequest(raw, maxMock);
       if (!allow("act:" + ip, perIp, 10 * 60_000)) return fail(429, "rate_limited", "Too many actions from this address. Try again in a few minutes.", 120);
       const now = Date.now();
