@@ -397,6 +397,21 @@ export type SubmitExtras = {
   topUpCollateral?: boolean;
 };
 
+let submitHook: ((hash: string) => void) | null = null;
+
+/** The demo API sets this to stream "submitted" before the block confirms. One run at a time per instance. */
+export function setSubmitHook(hook: ((hash: string) => void) | null): void {
+  submitHook = hook;
+}
+
+export function notifySubmitted(hash: string): void {
+  try {
+    submitHook?.(hash);
+  } catch {
+    // A listener must never break a transaction.
+  }
+}
+
 export async function submitParts(
   builder: TxBuilder,
   provider: IFetcher,
@@ -424,6 +439,7 @@ export async function submitParts(
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes('"status":404')) throw error;
   }
+  notifySubmitted(built.txHash);
   await confirmed(provider, built.txHash);
   return built.txHash;
 }

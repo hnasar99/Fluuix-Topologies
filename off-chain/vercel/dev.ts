@@ -3,11 +3,11 @@
 // from the environment. Run: npx tsx vercel/dev.ts (from off-chain/).
 import { createServer } from "node:http";
 
-import { actHandler, blockfrostHandler } from "../src/server/node.js";
+import { actHandler, blockfrostHandler, makeApi } from "../src/server/node.js";
 import { record } from "./record.js";
 
 const bf = blockfrostHandler(record, process.env);
-const act = actHandler(record, process.env);
+const act = actHandler(makeApi(record, process.env));
 const port = Number(process.env.PORT ?? 3001);
 
 createServer((req, res) => {

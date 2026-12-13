@@ -164,3 +164,62 @@ describe("demo names", () => {
     expect(DEMO_NAMES).toEqual(DEMO_WALLETS.map((item) => ({ id: item.id, name: item.name })));
   });
 });
+
+describe("locks and busy answers", () => {
+  const empty = (async () => new Response("[]", { status: 200 })) as unknown as typeof fetch;
+  const env = { SIGNING_ENABLED: "true", BLOCKFROST_URL: "https://up.example" };
+
+  it("answers 409 busy with what is pending, and clears a stale lock", async () => {
+    resetLimits();
+    const api = makeAgentApi({ record, env: { ...env, LOCK_TTL_SECONDS: "0.05" }, fetchImpl: empty });
+    const first = await api.precheck({ action: "agent" }, "1.1.1.1");
+    expect(first.ok).toBe(true); // lock taken, run() not started (as if the function was cut off)
+    const second = await api.precheck({ action: "agent" }, "1.1.1.1");
+    expect(second.ok).toBe(false);
+    if (!second.ok) {
+      expect(second.status).toBe(409);
+      expect(second.body).toMatchObject({ error: "busy", reason: "in_flight" });
+      expect((second.body as { pending: { inFlight: { action: string } | null } }).pending.inFlight?.action).toBe("agent");
+    }
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const third = await api.precheck({ action: "agent" }, "1.1.1.1");
+    expect(third.ok).toBe(true); // the TTL freed it
+  });
+
+  it("releases the lock when the mempool is busy or the daily cap is hit, and reports the mempool", async () => {
+    resetLimits();
+    let mempool = true;
+    const fetchImpl = (async (url: string) =>
+      new Response(JSON.stringify(String(url).includes("/mempool/addresses/") && mempool ? [{ tx_hash: "c".repeat(64) }] : []), { status: 200 })) as unknown as typeof fetch;
+    const api = makeAgentApi({ record, env, fetchImpl });
+    const busy = await api.precheck({ action: "agent" }, "2.2.2.2");
+    expect(busy.ok).toBe(false);
+    if (!busy.ok) {
+      expect(busy.body).toMatchObject({ error: "busy", reason: "mempool" });
+      expect((busy.body as { pending: { mempool: string[] } }).pending.mempool).toContain("c".repeat(64));
+    }
+    mempool = false;
+    // The failed check did not leave a lock behind.
+    const next = await api.precheck({ action: "agent" }, "2.2.2.2");
+    expect(next.ok).toBe(true);
+  }, 15_000);
+
+  it("reports the in-flight action and the mempool on GET", async () => {
+    resetLimits();
+    const api = makeAgentApi({ record, env, fetchImpl: empty });
+    const pre = await api.precheck({ action: "capital", moves: [{ source: "andes", total: 5, split: [{ to: "sur", pct: 100 }] }] }, "3.3.3.3");
+    expect(pre.ok).toBe(true);
+    const status = await api.status();
+    expect(status.inFlight).toMatchObject({ action: "capital", step: "building" });
+    expect(Array.isArray(status.mempool)).toBe(true);
+  });
+
+  it("accepts single-step register and settle requests", () => {
+    const leg = { debtor: "andes", creditor: "sur", amount: 100 };
+    expect(parseRequest({ action: "register", leg }, 500)).toEqual({ action: "register", leg });
+    const hash = "d".repeat(64);
+    expect(parseRequest({ action: "settle", legs: [leg, { debtor: "sur", creditor: "andes", amount: 5 }], registered: [hash, hash] }, 500).action).toBe("settle");
+    expect(() => parseRequest({ action: "settle", legs: [leg, leg], registered: [hash] }, 500)).toThrow(/one tx hash per leg/);
+    expect(() => parseRequest({ action: "settle", legs: [leg, leg], registered: ["x", hash] }, 500)).toThrow(/64 hex/);
+  });
+});

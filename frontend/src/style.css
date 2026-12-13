@@ -39,7 +39,7 @@ h1 { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, ser
 .badge.ok { border-color: rgba(143, 191, 127, 0.5); color: var(--positive); }
 .badge.warn { border-color: rgba(224, 138, 112, 0.6); color: var(--negative); }
 
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 6px 0 18px; overflow-x: auto; scrollbar-width: none; }
+.tabs { position: sticky; top: 0; z-index: 20; background: var(--bg, #0e0f12); display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 6px 0 18px; overflow-x: auto; scrollbar-width: none; }
 .tabs a { padding: 10px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; font-size: 15px; }
 .tabs a:hover { color: var(--ink); }
 .tabs a.active { color: var(--ink); border-bottom-color: var(--amber); }
@@ -191,3 +191,15 @@ button:disabled { opacity: 0.5; cursor: wait; }
 .card { min-width: 0; }
 #mandates, #obl-list, #history, #companies { overflow-x: auto; }
 .data .badge { white-space: normal; }
+
+/* Running now: always visible, under the tabs */
+.running { position: sticky; top: 44px; z-index: 19; margin: 0 0 16px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper, #15171c); font-size: 13px; max-height: 38vh; overflow-y: auto; }
+.running.live { border-color: rgba(214, 162, 58, 0.6); box-shadow: 0 0 0 1px rgba(214, 162, 58, 0.15); }
+.run-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.run-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.run-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.run-row .run-t { font-family: var(--mono); color: var(--muted); min-width: 48px; text-align: right; }
+.run-row.waiting .run-what b { color: #c9c0f2; }
+.run-row.failed .run-what b { color: var(--negative); }
+.run-recent { margin-top: 6px; }
+@media (max-width: 640px) { .run-row { grid-template-columns: minmax(0, 1fr) auto; } .run-row .run-tx { grid-column: 1 / -1; } }

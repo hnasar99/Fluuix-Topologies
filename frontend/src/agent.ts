@@ -121,8 +121,24 @@ async function execute(instruction: string, selection: Selection, state: LiveSta
       ),
     );
     status.textContent = done.error ? t("agent.doneErr") : t("agent.done");
+    if (done.error) retry(instruction, selection, state, box, actions, button);
   } catch (error) {
     status.className = "neg";
     status.textContent = errorText(error);
+    retry(instruction, selection, state, box, actions, button);
   }
+}
+
+/** A failed run can be sent again: the server plans on the live state, so steps that already landed are not repeated. */
+function retry(instruction: string, selection: Selection, state: LiveState, box: HTMLElement, actions: HTMLElement, button: HTMLButtonElement): void {
+  button.disabled = false;
+  button.textContent = t("agent.retry");
+  actions.querySelector(".retry-note")?.remove();
+  actions.append(el("p", "muted small retry-note", t("agent.retryNote")));
+  const fresh = button.cloneNode(true) as HTMLButtonElement;
+  button.replaceWith(fresh);
+  fresh.addEventListener("click", () => {
+    actions.querySelector(".retry-note")?.remove();
+    void execute(instruction, selection, state, box, actions);
+  });
 }

@@ -2,7 +2,6 @@
 // (debtor and creditor sign each obligation) and settled in one tx.
 
 import type { LiveState } from "../../off-chain/src/liveState.js";
-import type { RerunEvent } from "../../off-chain/src/rerun.js";
 import { DEMO_NAMES as DEMO_WALLETS } from "../../off-chain/src/demoNames.js";
 import { netDebtors } from "../../off-chain/src/topologies.js";
 import { act } from "./api.js";
@@ -15,6 +14,9 @@ const DEFAULT = [
   { debtor: "sur", creditor: "pampeana", amount: 80 },
   { debtor: "pampeana", creditor: "andes", amount: 70 },
 ];
+
+/** One ring at a time per browser, even if the tab is redrawn (language switch) while it runs. */
+let ringRunning = false;
 
 const nameOf = (id: string) => DEMO_WALLETS.find((item) => item.id === id)?.name.split(" ")[0] ?? id;
 
@@ -74,13 +76,24 @@ export function renderRerun(root: HTMLElement): void {
       check.textContent = t("agent.offline");
       return;
     }
-    void run(ring, settle, form, card.querySelector<HTMLElement>("#timeline")!);
+    if (ringRunning) {
+      check.className = "small neg";
+      check.textContent = t("rerun.already");
+      return;
+    }
+    ringRunning = true;
+    void run(ring, settle, form, card.querySelector<HTMLElement>("#timeline")!).finally(() => (ringRunning = false));
   });
 }
 
 type Status = "waiting" | "busy" | "done" | "failed";
 type Row = { label: string; status: Status; text: string; hash?: string };
 
+/**
+ * The ring runs as separate steps (one request per registration, then the
+ * settlement). Confirmed steps are kept: when a step fails, "Retry from this
+ * step" continues from it and never repeats the confirmed ones.
+ */
 async function run(ring: { debtor: string; creditor: string; amount: number }[], settle: boolean, form: HTMLFormElement, box: HTMLElement) {
   const buttons = form.querySelectorAll<HTMLButtonElement>("button");
   buttons.forEach((button) => (button.disabled = true));
@@ -99,50 +112,88 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
     box.innerHTML = `<h3>${t("rerun.timeline")}</h3><ol class="timeline">${rows
       .map((row) => `<li class="${row.status}"><span>${esc(row.label)}</span><span>${row.hash ? txLink(row.hash) + " " : ""}${badge(row.text, row.status === "done" ? "ok" : row.status === "failed" ? "warn" : "muted")}</span></li>`)
       .join("")}</ol>${extra}`;
+    box.querySelector("#retry")?.addEventListener("click", () => void go());
   };
-  paint();
-  try {
-    const before = await refresh();
-    set(rows[0]!, "done", t("rerun.ready"));
-    paint();
-    let registered = 0;
-    const onEvent = (event: RerunEvent) => {
-      if (event.kind === "register") {
-        const row = rows[1 + registered]!;
-        if (event.status === "building") set(row, "busy", t("rerun.signBoth"));
-        else {
-          set(row, "done", t("agent.confirmed"));
-          row.hash = event.txHash;
-          registered += 1;
-        }
-      } else {
-        const row = rows[1 + ring.length]!;
-        if (event.status === "building") set(row, "busy", t("rerun.signDebtor", { who: nameOf(event.debtor ?? "") }));
-        else {
-          set(row, "done", t("agent.confirmed"));
-          row.hash = event.txHash;
-        }
+  const registered: (string | undefined)[] = ring.map(() => undefined);
+  let settled = false;
+  let before: LiveState | null = null;
+  const waitText = () => t("run.s.waiting");
+
+  async function go(): Promise<void> {
+    buttons.forEach((button) => (button.disabled = true));
+    let current: Row = rows[0]!;
+    try {
+      if (!before) {
+        set(rows[0]!, "busy", "…");
+        paint();
+        before = await refresh();
+        set(rows[0]!, "done", t("rerun.ready"));
       }
+      for (const [index, leg] of ring.entries()) {
+        if (registered[index]) continue;
+        const row = rows[1 + index]!;
+        current = row;
+        set(row, "busy", t("rerun.signBoth"));
+        row.hash = undefined;
+        paint();
+        const done = await act(
+          { action: "register", leg },
+          (event) => {
+            if (event.type === "submitted") {
+              row.hash = event.txHash;
+              set(row, "busy", t("run.s.submitted"));
+              paint();
+            }
+          },
+          { onWait: () => { set(row, "waiting", waitText()); paint(); } },
+        );
+        if (done.error) throw new Error(done.error);
+        registered[index] = done.txHashes[0];
+        row.hash = done.txHashes[0];
+        set(row, "done", t("agent.confirmed"));
+        paint();
+      }
+      if (settle && !settled) {
+        const row = rows[1 + ring.length]!;
+        current = row;
+        set(row, "busy", t("rerun.signDebtor", { who: nameOf(netDebtors(ring)[0] ?? "") }));
+        row.hash = undefined;
+        paint();
+        const done = await act(
+          { action: "settle", legs: ring, registered: registered as string[] },
+          (event) => {
+            if (event.type === "submitted") {
+              row.hash = event.txHash;
+              set(row, "busy", t("run.s.submitted"));
+              paint();
+            }
+          },
+          { onWait: () => { set(row, "waiting", waitText()); paint(); } },
+        );
+        if (done.error) throw new Error(done.error);
+        row.hash = done.txHashes[0];
+        set(row, "done", t("agent.confirmed"));
+        settled = true;
+      }
+      const last = rows[rows.length - 1]!;
+      current = last;
+      set(last, "busy", "…");
       paint();
-    };
-    // The server signs with the published demo keys of both parties and submits.
-    const done = await act({ action: "rerun", legs: ring, settle }, (event) => {
-      if (event.type === "rerun") onEvent(event);
-    });
-    if (done.error) throw new Error(done.error);
-    set(rows[rows.length - 1]!, "busy", "…");
-    paint();
-    await new Promise((resolve) => setTimeout(resolve, 4000));
-    const after = await refresh();
-    set(rows[rows.length - 1]!, "done", t("rerun.ready"));
-    paint(balances(before, after) + (settle ? "" : `<p class="small">${t("rerun.leftOpen")}</p>`));
-  } catch (error) {
-    const row = rows.find((item) => item.status !== "done");
-    if (row) set(row, "failed", t("agent.failed"));
-    paint(`<p class="neg">${esc(errorText(error))}</p>`);
-  } finally {
-    buttons.forEach((button) => (button.disabled = false));
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      const after = await refresh();
+      set(last, "done", t("rerun.ready"));
+      paint(balances(before!, after) + (settle ? "" : `<p class="small">${t("rerun.leftOpen")}</p>`));
+      buttons.forEach((button) => (button.disabled = false));
+    } catch (error) {
+      set(current, "failed", t("agent.failed"));
+      paint(
+        `<p class="neg">${esc(errorText(error))}</p><p class="small muted">${t("rerun.retryNote")}</p><div class="actions"><button id="retry" type="button">${t("rerun.retry")}</button></div>`,
+      );
+      buttons.forEach((button) => (button.disabled = false));
+    }
   }
+  paint();
+  await go();
 }
 
 function balances(before: LiveState, after: LiveState): string {

@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { PreprodRecord } from "../liveState.js";
 import { makeAgentApi, type ApiEnv } from "./agentApi.js";
 import { makeBlockfrostProxy } from "./blockfrostProxy.js";
-import { clientIp } from "./guards.js";
+import { allow, clientIp } from "./guards.js";
 
 export function blockfrostHandler(record: PreprodRecord, env: ApiEnv) {
   const proxy = makeBlockfrostProxy({
@@ -48,11 +48,37 @@ async function readJson(req: IncomingMessage, limit = 16_384): Promise<unknown> 
   return text ? JSON.parse(text) : {};
 }
 
-export function actHandler(record: PreprodRecord, env: ApiEnv) {
-  const api = makeAgentApi({ record, env });
+export type Api = ReturnType<typeof makeAgentApi>;
+
+export function statusHandler(api: Api) {
   return async (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method !== "GET") {
+      res.writeHead(405, { "content-type": "application/json", allow: "GET" }).end(JSON.stringify({ error: "method_not_allowed" }));
+      return;
+    }
+    if (!allow("status:" + clientIp(req.headers, req.socket?.remoteAddress ?? "local"), 60, 60_000)) {
+      res.writeHead(429, { "content-type": "application/json" }).end(JSON.stringify({ error: "rate_limited" }));
+      return;
+    }
+    try {
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(await api.status()));
+    } catch {
+      res.writeHead(502, { "content-type": "application/json" }).end(JSON.stringify({ error: "upstream" }));
+    }
+  };
+}
+
+export function makeApi(record: PreprodRecord, env: ApiEnv): Api {
+  return makeAgentApi({ record, env });
+}
+
+export function actHandler(api: Api) {
+  const status = statusHandler(api);
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    // GET reports what is running (same function, so it sees this instance's lock).
+    if (req.method === "GET") return status(req, res);
     if (req.method !== "POST") {
-      res.writeHead(405, { "content-type": "application/json", allow: "POST" }).end(JSON.stringify({ error: "method_not_allowed" }));
+      res.writeHead(405, { "content-type": "application/json", allow: "GET, POST" }).end(JSON.stringify({ error: "method_not_allowed" }));
       return;
     }
     let body: unknown;

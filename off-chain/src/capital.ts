@@ -8,7 +8,7 @@ import { collateral, guard, output, spend, validity, type IFetcher, type MeshWal
 import { LANGUAGE_VERSION } from "./contract.js";
 import { MANDATE_TOKEN_NAME, MandateRedeemer, mandateData, type MandateTerms } from "./mandate.js";
 import { readMandateDatum } from "./plutusData.js";
-import { confirmed, isPureAda, outputAddress, quantityOf, type Deployment } from "./protocol.js";
+import { confirmed, isPureAda, notifySubmitted, outputAddress, quantityOf, type Deployment } from "./protocol.js";
 import { checkCapital, splitAmounts, type CapitalCheck, type MandateLimits, type SplitLeg } from "./topologies.js";
 
 export type MandateRecord = { id: string; hash: string; address: string; code: string };
@@ -284,6 +284,7 @@ export async function distributeCapital(input: {
     const message = error instanceof Error ? error.message : String(error);
     if (!message.includes('"status":404')) throw error;
   }
+  notifySubmitted(built.txHash);
   await confirmed(input.provider, built.txHash);
   return built.txHash;
 }

@@ -213,18 +213,31 @@ async function runBalancer(
   button.disabled = true;
   const status = el("div", "muted small", t("topo.b.building"));
   actions.append(status);
-  try {
-    const { live } = await chain();
-    // The server rechecks each mandate's caps and allowlist, signs and submits.
-    const done = await act({ action: "capital", moves: plans.map((plan) => ({ source: plan.source, total: plan.total, split: plan.split })) }, () => undefined);
-    const hashes = done.txHashes;
-    const failed = done.error ? { error: done.error } : undefined;
-    await new Promise((resolve) => setTimeout(resolve, 4000));
-    const fresh = await refresh();
-    const now = live.mandateBalances(fresh);
-    status.innerHTML = `${failed ? `<p class="neg">${esc(failed.error ?? "")}</p>` : ""}${hashes.map((hash) => txLink(hash, hash)).join("<br>")}<h4>${t("topo.b.after")}</h4>${compareTable(before, now, nameOf)}`;
-  } catch (error) {
-    status.className = "neg";
-    status.textContent = errorText(error);
-  }
+  const sent: string[] = [];
+  let remaining = plans.slice();
+  const attempt = async (): Promise<void> => {
+    status.className = "muted small";
+    status.textContent = t("topo.b.building");
+    try {
+      const { live } = await chain();
+      // The server rechecks each mandate's caps and allowlist, signs and submits.
+      // One request per move, so a failed move is retried without repeating the others.
+      while (remaining.length) {
+        const plan = remaining[0]!;
+        const done = await act({ action: "capital", moves: [{ source: plan.source, total: plan.total, split: plan.split }] }, () => undefined);
+        if (done.error) throw new Error(done.error);
+        sent.push(...done.txHashes);
+        remaining = remaining.slice(1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 4000));
+      const fresh = await refresh();
+      const now = live.mandateBalances(fresh);
+      status.innerHTML = `${sent.map((hash) => txLink(hash, hash)).join("<br>")}<h4>${t("topo.b.after")}</h4>${compareTable(before, now, nameOf)}`;
+    } catch (error) {
+      status.className = "neg";
+      status.innerHTML = `${esc(errorText(error))}${sent.length ? "<br>" + sent.map((hash) => txLink(hash, hash)).join("<br>") : ""}<div class="actions"><button type="button" id="bal-retry">${t("topo.b.retry")}</button></div>`;
+      status.querySelector("#bal-retry")!.addEventListener("click", () => void attempt());
+    }
+  };
+  await attempt();
 }
