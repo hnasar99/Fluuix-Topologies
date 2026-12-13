@@ -157,6 +157,35 @@ On 13 Dec 2026 the MCP demo opened a mandate for Andes, Sur and Pampeana on the 
 | Register Pampeana → Andes, 70 | [`9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09`](https://preprod.cardanoscan.io/transaction/9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09) |
 | Settlement | [`3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00`](https://preprod.cardanoscan.io/transaction/3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00) |
 
+## Live dashboard
+
+```sh
+cp frontend/.env.example frontend/.env   # or write it by hand; never commit it
+# VITE_BLOCKFROST_URL=https://<demeter preprod endpoint>/api/v0
+# VITE_BLOCKFROST_PROJECT_ID=<key, sent as the project_id header>
+just frontend                            # http://localhost:5173
+```
+
+The UI is in English by default, with a Spanish alternative (EN/ES toggle in the header, saved in localStorage, or `?lang=es`). Everything runs on **preprod testnet** with a **mock token** that has no value. The companies are fictitious and their demo keys are published in this repo.
+
+| View | What it shows | Live or simulated |
+| --- | --- | --- |
+| Live network | Demo wallet balances (tADA and mock), open obligation NFTs decoded from their inline datums and drawn on the graph, agent mandates with caps, spent-in-period and allowlist, and the settlement / registration / Capital history. Refreshes every 20 s, shows the last read time, and links everything to Cardanoscan. | Live, read from preprod via Blockfrost |
+| Ask the agent | An instruction in English or Spanish ("Distribute 40 from Andes: 50% to Sur, rest to Pampeana", "You choose the topology"). A deterministic parser and topology selector (no LLM) explain the decision, check the mandate caps and allowlist, and can execute with the demo wallets. | Netting and Capital steps are real preprod txs; the pool is simulated |
+| Run it again | Builds a fresh ring among the demo companies, registers each obligation (debtor and creditor sign), and settles it in one tx, or leaves it open for the agent. Timeline with tx links, balances before and after. | Live preprod txs |
+| Topologies | The same book through netting, the balancer and the rotating pool, with before/after tables. The balancer can be executed through `agent_mandate`'s `Capital` redeemer. | Netting and balancer on-chain; pool simulated |
+| Synthetic Radar | The original panels over the 12-company synthetic book. | Synthetic data |
+
+Topology selector order (`off-chain/src/topologies.ts`, also used by the MCP tool `apply_topology`): net a closed cycle with `settle_batch`; then move surplus to deficit between mandates with `Capital`, or run the explicit split that was asked for. The rotating pool is only a simulation: no validator exists for it.
+
+MCP tools added: `distribute_capital` (one `Capital` tx with one output per destination mandate; refuses anything over the per-tx or per-period cap, or outside the allowlist) and `apply_topology`. Without `TOPOLOGIES_NETWORK=preprod` and Blockfrost settings they dry-run on the synthetic snapshot.
+
+Notes:
+
+- `Capital` txs from the dashboard are signed by each mandate's **owner** key (the published demo wallet), which the validator accepts as well as the agent key. Caps and the allowlist apply either way. A `Capital` attempt to a key address outside the allowlist was refused by the mandate script during evaluation.
+- The validator only allows outputs to the mandate itself or to allowlisted scripts, so the fee change goes back to the source mandate without a datum. On testnet that leftover tADA stays locked there.
+- Receipts to other mandates carry the destination mandate's datum inline, so they stay spendable under that mandate.
+
 ## Tests
 
 `just test` runs:

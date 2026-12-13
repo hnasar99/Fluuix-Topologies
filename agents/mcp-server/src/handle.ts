@@ -16,6 +16,7 @@ import {
 import { chainAccept, chainPropose, chainSettle, openSession, type ChainSession } from "../../../off-chain/src/agentService.js";
 import { bookFromState, loadState, saveState } from "../../../off-chain/src/agentState.js";
 import type { LiquiditySide } from "../../../off-chain/src/liquidity.js";
+import { applyTopologyTool, distributeCapitalTool } from "../../../off-chain/src/agentTools.js";
 
 export type RpcId = string | number | null;
 
@@ -106,6 +107,40 @@ const tools = [
       "Arma la liquidación del lote abierto. El agente deudor firma con su clave delegada, bajo el mandato.",
     inputSchema: { type: "object", properties: { company: { type: "string" } } },
   },
+  {
+    name: "distribute_capital",
+    description:
+      "Mueve el token medido del mandato de una empresa a los mandatos de su lista (redeemer Capital), en una tx con una salida por destino. Chequea topes por tx y por período y la lista antes de armarla; el script la rechaza si se pasa. Sin TOPOLOGIES_NETWORK=preprod devuelve el plan sin enviar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string", description: "Empresa de origen, p. ej. Andes." },
+        total: { type: "integer", description: "Unidades enteras del token mock." },
+        split: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { to: { type: "string" }, pct: { type: "integer" } },
+            required: ["to", "pct"],
+          },
+        },
+        execute: { type: "boolean", description: "false: solo el plan y los chequeos." },
+      },
+      required: ["source", "total", "split"],
+    },
+  },
+  {
+    name: "apply_topology",
+    description:
+      "Lee el estado (obligaciones abiertas, posiciones, superávit y déficit) y elige la topología: netea un anillo cerrado, después rebalancea con Capital, o reparte si la instrucción lo pide. El pool rotativo es solo simulación. Devuelve la decisión en castellano y las tx.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        instruction: { type: "string", description: "Opcional. P. ej. \"Distribuí 40 de Andes: 50% a Sur y el resto a Pampeana\"." },
+        execute: { type: "boolean", description: "false: solo la decisión." },
+      },
+    },
+  },
 ];
 
 async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -164,6 +199,8 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
     const txHash = await chainSettle(await live);
     return { submitted: true, txHash, signedBy: "agent key of the net debtor, under its mandate" };
   }
+  if (name === "distribute_capital") return distributeCapitalTool(args);
+  if (name === "apply_topology") return applyTopologyTool(args);
   throw new Error(`Herramienta desconocida: ${name}`);
 }
 
