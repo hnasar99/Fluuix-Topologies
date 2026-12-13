@@ -77,3 +77,9 @@ agent-demo: build
 # Measure how many parties fit in one settlement. Needs a running devnet.
 measure:
     @just -f off-chain/Justfile measure
+
+# Needs off-chain/.env.local (preprod, Blockfrost URL + project id, operator MNEMONIC).
+# Writes security/preprod-attacks.json and security/node-replies/. See SECURITY.md.
+# Adversarial proof on preprod: malicious txs sent to the node must fail a script.
+attack-preprod: build-on-chain
+    @just -f off-chain/Justfile attack-preprod
