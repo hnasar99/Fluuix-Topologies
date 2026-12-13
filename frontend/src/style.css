@@ -231,3 +231,18 @@ details.eutxo > summary::-webkit-details-marker { color: var(--muted); }
 .run-plan { display: block; border-top: 1px solid var(--line); padding: 4px 0; }
 @media (max-width: 640px) { .ev-grid { grid-template-columns: 1fr; } }
 .timeline li .ev-wrap { flex-basis: 100%; }
+
+/* Attention queue */
+.q-count { display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--negative); color: #1a1408; font: 600 11px var(--mono); text-align: center; }
+.q-count:empty { display: none; }
+.q-item { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 10px; }
+.q-item.on_hold { border-color: rgba(224, 138, 112, 0.6); }
+.q-item.done, .q-item.discarded { opacity: 0.6; }
+.q-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.proposal { background: var(--amber-soft); border-radius: 6px; padding: 6px 10px; margin: 6px 0; }
+.diff { margin: 4px 0; padding-left: 18px; }
+.amend-form { display: grid; gap: 8px; max-width: 720px; }
+.amend-form label { display: flex; gap: 8px; align-items: center; }
+.amend-form label.inline { display: inline-flex; margin-right: 12px; }
+.amend-form input[type="number"], .amend-form select { background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.amend-form fieldset { border: 1px solid var(--line); border-radius: 6px; }

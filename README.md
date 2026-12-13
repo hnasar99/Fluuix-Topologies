@@ -10,6 +10,13 @@ This repository was formerly named TreasuryBox-Cardano. It was renamed to Fluuix
 
 The Radar is a demo. Its books are synthetic and the token it settles is a mock with no value.
 
+## At a glance
+
+- **Live demo:** <https://fluuix-topologies.vercel.app> (English by default, ES toggle).
+- **What is on chain:** Cardano **preprod testnet** only. The settlement asset is a **mock token** with no value; the companies and books are **synthetic data**; the demo owner keys are published testnet wallets. Validators: `obligation`, `netting` (withdraw-0), `agent_mandate`, `settings`, `mock_stablecoin` (Aiken).
+- **Tests:** `cd on-chain && aiken check` (248 checks) and `cd off-chain && npm test` (vitest), or `just test`.
+- **Mandates:** each company's agent acts under an on-chain mandate (caps, period, allowlist, expiry, revoked). See [Agent mandates](#agent-mandates), [Renewing the mandates](#renewing-the-mandates) and [Attention queue](#attention-queue-mandate-rejections).
+
 ## What it does
 
 Companies register bilateral obligations (debtor, creditor, amount, asset, due date). Both parties authorize the registration. A settlement transaction then:
@@ -171,6 +178,71 @@ One transaction per mandate, signed by the owner key (the published demo wallet)
 
 After the renewal, through the public deployment: a Capital split of 40 from Andes to Sur and Pampeana ([`022c4c61…`](https://preprod.cardanoscan.io/transaction/022c4c61c826e6cc9ecf5b44d35ac439f69d8700078afb549731939cbe8ff9f9)), and a "Run it again" ring of 100 / 80 / 70 with settlement ([`fcf1f3c6…`](https://preprod.cardanoscan.io/transaction/fcf1f3c6f03b82b3d0bfbb5918d4cad770dab316857242ba2b1888e28c6d1e5f), [`3d4aa7ce…`](https://preprod.cardanoscan.io/transaction/3d4aa7ce02f31b44f5a76fa8ee74e0652c319850dbac6eab1fafac6e4b269f25), [`5a887eea…`](https://preprod.cardanoscan.io/transaction/5a887eea020222804cd64a7538ad494b3a4ed5aa5df3ec46bff5c612b19ba183), settlement [`222033c2…`](https://preprod.cardanoscan.io/transaction/222033c274aa3063ba1ef97770971b05e774e7af5302d37f334415f6a17e99ea)).
 
+### Attention queue (mandate rejections)
+
+Agents propose, the contract guarantees. When an agent asks for more than its mandate allows, nothing fails silently: the action is classified **before** it is submitted, against the live datum, with the same rules `agent_mandate` runs (`capital_ok`, `accounted`, `active`, `destinations_ok`, `netting_runs`), and lands in a **Needs attention / Requiere atención** queue (dashboard tab *Mandates*) with its reason code, what is needed, and a status: *on hold → amendment requested → approved → re-run → done* (or *discarded*). Submit and API errors that slip through are mapped to the same codes. No validator changed: the owner rewrites the datum with the existing `Owner` redeemer, same script hash, address and NFT.
+
+- **Pre-flight:** [`off-chain/src/attention.ts`](off-chain/src/attention.ts) (`classifyCapital`, `classifySettle`, `classifyError`). The demo API runs it before signing a Capital move and streams a `rejected` event instead of submitting.
+- **Amend:** `POST /api/agent/act` with `{"action":"amend","mandate":"pampeana","change":{"maxPerTx":150}}` or a template (`{"template":"supplier","params":{...}}`). Same guards as every action (kill switch, per-IP rate limit, lock, daily cap, mempool check). The public policy ([`validateAmendment`](off-chain/src/attention.ts)) keeps owner, agent and asset unchanged, caps within 1 to 1,000,000, period one of none/1h/1d/7d/30d, expiry within 1 hour to 400 days, the netting script always on the allowlist, and **only the demo mandate scripts can ever be allowlisted, never a key address or an unknown script**. Code: [`amend.ts`](off-chain/src/amend.ts) (reuses `renew.ts`).
+- **Templates** the owner picks and adjusts: *Supplier payments*, *Intra-group rebalancing*, *Third-party agent, small payments*, and *Demo defaults (restore)*.
+- **Demo defaults** (set on 13 Dec 2026): Andes and Sur 300 per tx / 1,500 per day; Pampeana 100 per tx / 400 per day, so "over the per-tx cap" shows with small values (the public API moves at most 500 mock per action).
+- **Rounds are not interrupted by mandates** ([`rounds.ts`](off-chain/src/rounds.ts)): before a netting round runs, every company's part is simulated against its mandate (net outflow vs per-tx cap and period headroom, netting script allowlisted, `can_settle_netting`, not revoked, expires after the round closes). A company that does not pass is **left out of that round**, the netting is recomputed without it and the rest settles; an item "amend mandate to join the round" goes to the queue. If a leg still fails when the round runs, the adaptive planner settles the registered legs without that company and only the failing leg goes to the queue. This gate is the agent's policy, checked off chain against the on-chain datums; the demo ring itself is settled from the demo wallets.
+
+CLI (preprod, `BLOCKFROST_URL` and `BLOCKFROST_PROJECT_ID` in the environment; owner keys are the published demo wallets):
+
+```sh
+cd off-chain
+npx tsx src/amendCli.ts show                                  # live terms of the three mandates
+npx tsx src/amendCli.ts check pampeana 150 sur                # pre-flight only, prints reason codes
+npx tsx src/amendCli.ts amend pampeana --per-tx 150 [--dry]   # also --per-period, --period 1d, --add/--remove <id>,
+                                                              #   --expiry ISO, --revoke/--unrevoke, --template <id>
+npx tsx src/amendCli.ts rerun pampeana 150 sur                # re-check, then submit the Capital move
+npx tsx src/amendCli.ts restore [andes sur pampeana]          # back to the demo defaults
+```
+
+Reason codes:
+
+| Code | EN | ES | Checked by | Pre-flight | Resolution |
+| --- | --- | --- | --- | --- | --- |
+| `MANDATE_MISSING` | No mandate | Sin mandato | agent_mandate | yes | reissue: The owner opens (issues) a mandate. |
+| `MANDATE_REVOKED` | Mandate revoked | Mandato revocado | agent_mandate | yes | amend: The owner un-revokes it (amend) or issues a new one. |
+| `MANDATE_EXPIRED` | Mandate expired | Mandato vencido | agent_mandate | yes | amend: The owner extends the expiry (amend). |
+| `DEST_KEY_ADDRESS` | Pays a key address | Paga a una dirección de clave | agent_mandate | yes | discard: Discard. Only the owner can pay a wallet directly; the allowlist never takes keys. |
+| `DEST_NOT_ALLOWLISTED` | Destination not allowlisted | Destino fuera de la allowlist | agent_mandate | yes | amend, discard: The owner adds the destination (only known mandate scripts), or discard. |
+| `DEST_SELF` | Pays itself | Se paga a sí mismo | agent_mandate | yes | discard: Discard and fix the split. |
+| `OVER_PER_TX` | Over the per-tx cap | Supera el tope por tx | agent_mandate | yes | amend, discard: The owner raises the per-tx cap, or split the payment, or discard. |
+| `OVER_PER_PERIOD` | Over the per-period cap | Supera el tope del período | agent_mandate | yes | wait, amend, discard: Wait for the period to reset, or the owner raises the period cap. |
+| `INSUFFICIENT_BALANCE` | Not enough on the mandate | Saldo insuficiente | ledger | yes | wait, discard: Fund the mandate (or wait for receipts to be consolidated), or discard. |
+| `INVALID_AMOUNT` | Invalid amount | Importe inválido | demo_api | yes | discard: Discard and fix the request. |
+| `INVALID_SPLIT` | Invalid split | Reparto inválido | demo_api | yes | discard: Discard and fix the split. |
+| `NETTING_NOT_PERMITTED` | Netting not permitted | Netting no permitido | agent_mandate | yes | amend: The owner enables netting (amend) or co-signs the settlement. |
+| `NETTING_NOT_ALLOWLISTED` | Netting script not allowlisted | Netting fuera de la allowlist | agent_mandate | yes | amend: The owner adds the netting script to the allowlist. |
+| `MISSING_SIGNATURE` | Missing signature | Falta la firma | agent_mandate | mapped from the error | rerun: Re-run, signed by the agent or the owner. |
+| `TERMS_TAMPERED` | Terms changed by the agent | El agente cambió los términos | agent_mandate | mapped from the error | discard: Discard. Terms change only through an owner amendment. |
+| `COUNTER_MISMATCH` | Spent counter mismatch | Contador no coincide | agent_mandate | mapped from the error | rerun: Re-run: the transaction is rebuilt from the fresh datum. |
+| `NFT_VIOLATION` | NFT rule broken | Regla del NFT | agent_mandate | mapped from the error | discard: Discard. |
+| `VALUE_NOT_CONSERVED` | Value not conserved | Valor no conservado | agent_mandate | mapped from the error | discard: Discard. |
+| `REGISTER_MOVES_FUNDS` | Registration moves funds | El registro mueve fondos | agent_mandate | mapped from the error | discard: Discard. |
+| `VALIDITY_WINDOW` | Validity window | Ventana de validez | ledger | mapped from the error | rerun: Re-run with a fresh window. |
+| `CONTENTION` | UTxO contention | Contención de UTxO | ledger | mapped from the error | rerun: Re-run; the agent plans again on the new state. |
+| `SCRIPT_REJECTED` | Contract rejected | El contrato rechazó | agent_mandate | mapped from the error | rerun, discard: Inspect, re-run or discard. |
+| `DEMO_POLICY_LIMIT` | Over the demo limit | Supera el límite de la demo | demo_api | yes | discard: Use a smaller amount. |
+| `RATE_LIMITED` | Rate limited | Límite de frecuencia | demo_api | mapped from the error | wait: Wait a few minutes and re-run. |
+| `DAILY_CAP` | Daily cap reached | Tope diario | demo_api | mapped from the error | wait: Wait for 00:00 UTC and re-run. |
+| `SIGNING_DISABLED` | Signing off | Firma apagada | demo_api | mapped from the error | wait: Wait until it is switched on. |
+
+Verified on preprod (13 Dec 2026):
+
+| Step | Tx |
+| --- | --- |
+| Demo defaults: Andes / Sur / Pampeana (CLI `restore`) | [`21f6c5dd…`](https://preprod.cardanoscan.io/transaction/21f6c5ddfeccf7d9257f01e1c6ccf25e8ea951a9c08323a65c17fd1e06710777) [`f2e1307d…`](https://preprod.cardanoscan.io/transaction/f2e1307d67f2986730be6618e0463fa7c7802631c7be9f39de6e90db30175b1e) [`11cfae72…`](https://preprod.cardanoscan.io/transaction/11cfae72473469b487e203e148a79cbe5b9c226f4dba4638c6ddee8293acb74b) |
+| CLI: `check pampeana 150 sur` → `OVER_PER_TX`; `amend --per-tx 150`; `rerun` (Capital 150); `restore` | [`3d041c59…`](https://preprod.cardanoscan.io/transaction/3d041c595f8b32a4f2f92d5f3bed550921afd401badd9956a7aab7c9f86cdf45) [`626518c9…`](https://preprod.cardanoscan.io/transaction/626518c9747ade739508b047bec3c65cf313182e2b19a24cfedf49303856ed08) [`4441e431…`](https://preprod.cardanoscan.io/transaction/4441e431a01215f54df632438e004a0fedac1e6b97133ea6a777428f4ee5d616) |
+| Dashboard + demo API: "Over the per-tx cap" → queue → request → **approve & amend** (owner signs) | [`d095a9ab…`](https://preprod.cardanoscan.io/transaction/d095a9ab8fbe2b59ba9cde4dd065abf76c52719bf6882d22eaeb2b02adbf24d1) |
+| Same item: **re-run** → Capital 150 Pampeana → Sur settles, item *done* | [`a7a98b1a…`](https://preprod.cardanoscan.io/transaction/a7a98b1a0b2aeafb53a9d20d1e5d052fd1ef6cb466dc8a0470bfcf535758ed33) |
+| Amend form, template *Demo defaults (restore)* | [`956fe521…`](https://preprod.cardanoscan.io/transaction/956fe521dcca7dbf7ff51c991311e02d3c725231f0d05b3e5efeed1052e82dcc) |
+| Admission gate: Andes per-tx set to 20; ring 100 / 80 / 70 → Andes (net 30) left out, `OVER_PER_TX` queued; the round shrinks to Sur → Pampeana 80: register, settle | [`5a39ae5c…`](https://preprod.cardanoscan.io/transaction/5a39ae5c71e3d8f324b06b8139d5eba5a97586afc63742fe75fe70cb0675d387) [`1b221a65…`](https://preprod.cardanoscan.io/transaction/1b221a65127f2eb659ea599c7f72de445c87ca521983b7eebd232396ff64cf91) [`f6ec8030…`](https://preprod.cardanoscan.io/transaction/f6ec8030dd96722f339b83dae731b52daae0d642ebe66b9a73b7392fd6e9e578) |
+| Andes restored to the defaults | [`b7eede8a…`](https://preprod.cardanoscan.io/transaction/b7eede8aa2787882f63afefd10458ac87277198333806f0864897a0e7d3d721f) |
+
 ## Live demo
 
 **<https://fluuix-topologies.vercel.app>**: Cardano **preprod testnet**, a **mock token** with no value, fictitious companies (**synthetic data**).
@@ -286,6 +358,11 @@ Notes:
 - Receipts to other mandates carry the destination mandate's datum inline, so they stay spendable under that mandate.
 
 ## Tests
+
+```sh
+cd on-chain && aiken check     # 248 checks
+cd off-chain && npm test        # vitest: 127 passing, 1 skipped (the Yaci end-to-end needs a devnet)
+```
 
 `just test` runs:
 

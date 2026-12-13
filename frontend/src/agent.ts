@@ -4,6 +4,8 @@
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import { checkCapital, type Selection, type TopologyStep } from "../../off-chain/src/topologies.js";
 import { act } from "./api.js";
+import { classifyMove } from "../../off-chain/src/attention.js";
+import { add, legOf } from "./queue.js";
 import { lang, t, type Key } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh } from "./net.js";
 import { applyEvent, planWithViews, viewHtml, type PlanState } from "./utxoview.js";
@@ -69,6 +71,25 @@ async function plan(instruction: string, box: HTMLElement): Promise<void> {
         ),
       );
     });
+    // Blocked by a mandate: the step goes to the attention queue with its reason codes, instead of failing silently.
+    const blocked = selection.steps.filter((step) => step.blocked && step.capital?.length);
+    if (blocked.length) {
+      const live = state.companies.filter((c) => c.mandate).map((c) => ({ id: c.id, hash: c.mandate!.hash, terms: c.mandate!.terms, hold: c.mandate!.hold }));
+      const legs = selection.steps.map((step) => {
+        const move = step.capital?.[0];
+        const rejections = step.blocked && move ? classifyMove(live, record.mandates, move, Date.now()) : [];
+        return legOf(t(KIND_LABEL[step.kind]) + (move ? " · " + nameOf(move.source) + " " + move.total : ""), move?.source, rejections);
+      });
+      const moves = blocked.flatMap((step) => step.capital!);
+      add({
+        kind: selection.steps.length > 1 ? "round" : "capital",
+        title: (lang() === "es" ? "Agente: " : "Agent: ") + (instruction || (lang() === "es" ? "elegí vos" : "you choose")),
+        mandate: moves[0]!.source,
+        request: selection.steps.length > 1 ? { action: "agent", instruction } : { action: "capital", moves },
+        legs,
+      });
+      box.append(el("p", "neg", lang() === "es" ? 'El mandato bloquea un paso: quedó en <a href="#mandatos">Requiere atención</a> con el motivo y la enmienda que hace falta.' : 'A mandate blocks a step: it is in <a href="#mandatos">Needs attention</a> with the reason and the amendment it needs.'));
+    }
     if (selection.steps.some((step) => step.onChain && !step.blocked)) {
       const actions = el("div", "actions", `<button id="run" type="button">${t("agent.run")}</button><span class="muted small">${t("agent.runNote")}</span>`);
       box.append(actions);
