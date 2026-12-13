@@ -6,6 +6,7 @@ import { drawGraph } from "./graph.js";
 import { t, type Key } from "./i18n.js";
 import { connected, history, onLive, preprodRecord, refresh, type HistoryItem, type PreprodFile } from "./net.js";
 import { addrLink, ada, badge, dateTime, el, errorText, esc, money, policyLink, short, txLink, txUrl } from "./ui.js";
+import { viewHtml } from "./utxoview.js";
 
 const KIND: Record<HistoryItem["kind"], Key> = {
   settle: "live.kind.settle",
@@ -132,7 +133,7 @@ function renderState(root: HTMLElement, state: LiveState, record: PreprodFile): 
           <td class="num">${money.format(item.amount)}</td>
           <td>${dateTime(Number(item.due))}</td>
           <td>${policyLink(record.deployment.obligationPolicy, `<code>${short(item.nft.slice(56), 6, 4)}</code>`)}</td>
-          <td>${txLink(item.txHash)}</td></tr>`,
+          <td>${txLink(item.txHash)}${viewHtml(item.txHash)}</td></tr>`,
         )
         .join("")}</tbody></table>`
     : "";
@@ -165,7 +166,7 @@ function renderHistory(box: Element, items: HistoryItem[], record: PreprodFile):
           <td>${item.time ? dateTime(item.time) : "—"}</td>
           <td>${t(KIND[item.kind])}${item.kind === "settle" ? ` <span class="muted">· ${t("live.burned", { n: item.obligations })}</span>` : ""}${item.kind === "register" ? ` <span class="muted">· ${t("live.minted")}</span>` : ""}</td>
           <td class="deltas">${item.deltas.map((d) => `<span class="${d.mock > 0 ? "pos" : "neg"}">${nameOf(d.id)} ${d.mock > 0 ? "+" : ""}${money.format(d.mock)}</span>`).join(" ") || `<span class="muted">${t("live.noMoves")}</span>`}</td>
-          <td>${txLink(item.hash)}</td></tr>`,
+          <td>${txLink(item.hash)}${viewHtml(item.hash)}</td></tr>`,
         )
         .join("")}</tbody></table>`
     : `<p class="muted">${t("live.noTxs")}</p>`;

@@ -39,7 +39,7 @@ export function makeBlockfrostProxy(config: ProxyConfig) {
   );
   const rules: RegExp[] = [
     /^\/addresses\/(addr_test1[0-9a-z]+)\/(utxos|transactions)$/,
-    new RegExp("^/txs/" + HEX64 + "(/utxos)?$"),
+    new RegExp("^/txs/" + HEX64 + "(/utxos|/redeemers)?$"),
     /^\/accounts\/(stake_test1[0-9a-z]+)\/withdrawals$/,
     /^\/blocks\/latest$/,
     /^\/epochs\/latest\/parameters$/,

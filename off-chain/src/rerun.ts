@@ -4,8 +4,9 @@
 
 import type { IFetcher, MeshWallet, TxBuilder, UTxO } from "@meshsdk/core";
 
-import { freshUtxos, outputAt, planSettlement, settleBatch, type Party, type RegisteredObligation } from "./chain.js";
-import { keyCredential, outputAddress, pickSeed, registerObligationParts, submitParts, type Deployment } from "./protocol.js";
+import { freshUtxos, outputAt, planSettlement, settleBatch, settleBatchChained, type Party, type RegisteredObligation } from "./chain.js";
+import { runPlan, type Labeler, type RunNode, type RunResult, type TxEvent } from "./parallel.js";
+import { buildAndSubmit, keyCredential, outputAddress, pickSeed, registerObligationParts, submitParts, type Deployment } from "./protocol.js";
 
 export type RingLeg = { debtor: string; creditor: string; amount: bigint };
 
@@ -110,3 +111,114 @@ export async function rerunRing(input: {
   input.onEvent?.({ kind: "settle", status: "confirmed", txHash: settlement, debtor: plan.debtorId });
   return { registrations: registered.map((item) => item.txHash), settlement };
 }
+
+/**
+ * The ring as a parallel plan. Registrations of different debtors share no
+ * input, so they go out in one batch; the settlement spends their unconfirmed
+ * obligation outputs and the debtor's unconfirmed change, so it is chained
+ * behind them and sent without waiting for a block.
+ */
+export async function rerunRingParallel(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  deployment: Deployment;
+  settingsTx: string;
+  parties: Party[];
+  legs: RingLeg[];
+  due: bigint;
+  /** Hashes of registrations already confirmed in an earlier attempt, by leg index. */
+  registered?: (string | null | undefined)[];
+  settle?: boolean;
+  label: Labeler;
+  emit: (event: TxEvent) => void;
+}): Promise<{ results: RunResult[]; registrations: (string | null)[]; settlement: string | null }> {
+  const problem = checkRing(input.legs, input.deployment.feeCapBps);
+  if (problem) throw new Error(problem);
+  const settingsUtxos = await input.provider.fetchUTxOs(input.settingsTx);
+  const settings = settingsUtxos.find((utxo) => outputAddress(utxo) === input.deployment.settingsAddress);
+  if (!settings) throw new Error("No está el UTxO de Settings");
+  const party = (id: string) => {
+    const found = input.parties.find((item) => item.id === id);
+    if (!found) throw new Error(`Falta la billetera de ${id}`);
+    return found;
+  };
+  const mockUnit = input.deployment.mockPolicy + input.deployment.mockTokenName;
+  const registeredObligations = new Map<number, RegisteredObligation>();
+  const nodes: RunNode[] = [];
+  const regIds: string[] = [];
+  for (const [index, leg] of input.legs.entries()) {
+    const existing = input.registered?.[index];
+    if (existing) {
+      const utxo = await outputAt(input.provider, existing, input.deployment.obligationAddress);
+      registeredObligations.set(index, { txHash: existing, utxo, debtor: leg.debtor, creditor: leg.creditor, amount: leg.amount, due: input.due });
+      continue;
+    }
+    const id = `reg${index}`;
+    regIds.push(id);
+    nodes.push({
+      id,
+      label: `${leg.debtor} → ${leg.creditor} · ${leg.amount}`,
+      kind: "register",
+      resources: [`wallet:${leg.debtor}`],
+      needs: [],
+      chainable: true,
+      run: async (chain) => {
+        const debtor = party(leg.debtor);
+        const creditor = party(leg.creditor);
+        const seed = pickSeed(await chain.utxosAt(debtor.address));
+        const built = await buildAndSubmit(
+          input.builder,
+          registerObligationParts({
+            deployment: input.deployment,
+            settings,
+            debtor: keyCredential(debtor.address),
+            creditor: keyCredential(creditor.address),
+            amount: leg.amount,
+            due: input.due,
+            seed,
+          }),
+          debtor.wallet,
+          [debtor.wallet, creditor.wallet],
+          undefined,
+          undefined,
+          chain.after,
+          chain,
+        );
+        const out = built.outputs.find((item) => item.address === input.deployment.obligationAddress);
+        if (!out) throw new Error("La transacción no creó la obligación");
+        registeredObligations.set(index, { txHash: built.txHash, utxo: out as unknown as UTxO, debtor: leg.debtor, creditor: leg.creditor, amount: leg.amount, due: input.due });
+        return built;
+      },
+    });
+  }
+  if (input.settle !== false) {
+    const plan = planSettlement(input.legs, input.deployment.feeCapBps);
+    nodes.push({
+      id: "settle",
+      label: plan.debtorId,
+      kind: "settle",
+      resources: [`wallet:${plan.debtorId}`],
+      needs: regIds,
+      chainable: true,
+      run: (chain) =>
+        settleBatchChained({
+          builder: input.builder,
+          provider: input.provider,
+          payer: party(plan.debtorId).wallet,
+          deployment: input.deployment,
+          settings,
+          obligations: input.legs.map((_, index) => registeredObligations.get(index)!),
+          parties: input.parties,
+          chain,
+        }),
+    });
+  }
+  const results = await runPlan({ provider: input.provider, nodes, mockUnit, label: input.label, emit: input.emit });
+  const hashOf = (id: string) => results.find((item) => item.id === id)?.hash ?? null;
+  return {
+    results,
+    registrations: input.legs.map((_, index) => input.registered?.[index] ?? hashOf(`reg${index}`)),
+    settlement: hashOf("settle"),
+  };
+}
+

@@ -6,6 +6,7 @@ import { checkCapital, type Selection, type TopologyStep } from "../../off-chain
 import { act } from "./api.js";
 import { lang, t, type Key } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh } from "./net.js";
+import { applyEvent, planWithViews, viewHtml, type PlanState } from "./utxoview.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, SIMULATED, txLink } from "./ui.js";
 
 const KIND_LABEL: Record<TopologyStep["kind"], Key> = {
@@ -95,7 +96,14 @@ async function execute(instruction: string, selection: Selection, state: LiveSta
     const before = snapshot(state);
     // The server runs the same selector on the state it reads, rechecks the
     // mandate caps and the allowlist, signs and submits.
+    let plan: PlanState | undefined;
+    const planBox = el("div", "plan-box");
+    actions.append(planBox);
     const done = await act({ action: "agent", instruction, lang: lang() }, (event) => {
+      if (event.type === "batches" || event.type === "tx" || event.type === "batch") {
+        plan = applyEvent(plan, event);
+        planBox.innerHTML = planWithViews(plan);
+      }
       if (event.type !== "step") return;
       const slot = box.querySelector(`#tx-${event.index}`);
       if (!slot) return;
@@ -115,7 +123,7 @@ async function execute(instruction: string, selection: Selection, state: LiveSta
         "result",
         `<h3>${t("agent.result")}</h3>
          ${done.error ? `<p class="neg">${esc(done.error)}</p>` : ""}
-         <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash)).join("<br>") : t("agent.noTx")}</p>
+         <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash) + viewHtml(hash)).join("") : t("agent.noTx")}</p>
          <div class="two"><div><h4>${t("agent.walletsMock")}</h4>${compareTable(before.wallets, after.wallets, nameOf)}</div>
          <div><h4>${t("agent.mandatesMock")}</h4>${compareTable(before.mandates, after.mandates, nameOf)}</div></div>`,
       ),

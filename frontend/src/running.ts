@@ -6,6 +6,7 @@
 
 import { t, type Key } from "./i18n.js";
 import { el, esc, short, txLink } from "./ui.js";
+import { ownerText, planWithViews, refShort, viewHtml, type PlanState } from "./utxoview.js";
 
 export type JobStatus = "queued" | "building" | "submitted" | "waiting" | "confirmed" | "failed";
 
@@ -18,12 +19,15 @@ export type Job = {
   note?: string;
   startedAt: number;
   endedAt?: number;
+  /** Batches of the action and the state of each tx, from the server's plan events. */
+  plan?: PlanState;
 };
 
 export type Pending = {
   at: number;
-  inFlight: { action: string; step: string; startedAt: number; txHashes: string[] } | null;
+  inFlight: { action: string; step: string; startedAt: number; txHashes: string[]; spends?: { ref: string; owner: string; kind: string }[] } | null;
   mempool: string[];
+  mempoolSpends?: Record<string, { ref: string; owner: string; kind: string }[]>;
   recent: { hash: string; ageSeconds: number }[];
 };
 
@@ -86,6 +90,11 @@ export async function poll(): Promise<void> {
   }
 }
 
+/** "abcd1234…#1 (wallet Andes)" for the UTxOs a tx spends, at most two. */
+function spendText(spends: { ref: string; owner: string; kind: string }[]): string {
+  return spends.slice(0, 2).map((item) => refShort(item.ref) + " (" + ownerText(item.kind, item.owner) + ")").join(", ") + (spends.length > 2 ? " +" + (spends.length - 2) : "");
+}
+
 function seconds(from: number, to = Date.now()): string {
   const s = Math.max(0, Math.round((to - from) / 1000));
   return s >= 60 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s" : s + "s";
@@ -105,6 +114,7 @@ function html(): { markup: string; active: number } {
         '<span class="run-tx">' + (job.txHash ? txLink(job.txHash) : "") + "</span>" +
         '<span class="run-t">' + seconds(job.startedAt, job.endedAt) + "</span></li>",
     );
+    if (job.plan) rows.push('<li class="run-plan">' + planWithViews(job.plan) + "</li>");
   }
   const stale = now - pendingAt > 30_000;
   let serverRows = 0;
@@ -115,6 +125,7 @@ function html(): { markup: string; active: number } {
       serverRows += 1;
       rows.push(
         '<li class="run-row building"><span class="run-what"><b>' + esc(t("run.server")) + "</b> <span class=\"muted\">· " + esc(flight.action + " · " + flight.step) +
+          (flight.spends?.length ? '<br><span class="muted small">' + esc(t("run.spending", { refs: spendText(flight.spends) })) + "</span>" : "") +
           '</span></span><span class="run-st"><span class="badge chain">' + esc(t("run.s.building")) + '</span></span><span class="run-tx">' +
           flight.txHashes.map((hash) => txLink(hash)).join(" ") + '</span><span class="run-t">' + seconds(flight.startedAt) + "</span></li>",
       );
@@ -122,7 +133,8 @@ function html(): { markup: string; active: number } {
     for (const hash of pending.mempool.filter((item) => !localHashes.has(item))) {
       serverRows += 1;
       rows.push(
-        '<li class="run-row submitted"><span class="run-what"><b>' + esc(t("run.mempool")) + '</b></span><span class="run-st"><span class="badge chain">' +
+        '<li class="run-row submitted"><span class="run-what"><b>' + esc(t("run.mempool")) + "</b>" +
+          (pending.mempoolSpends?.[hash]?.length ? '<br><span class="muted small">' + esc(t("run.spending", { refs: spendText(pending.mempoolSpends[hash]!) })) + "</span>" : "") + '</span><span class="run-st"><span class="badge chain">' +
           esc(t("run.s.submitted")) + '</span></span><span class="run-tx">' + txLink(hash) + '</span><span class="run-t"></span></li>',
       );
     }
@@ -135,8 +147,8 @@ function html(): { markup: string; active: number } {
     (active && !mine.some(isActive) ? ' <span class="muted small">' + esc(t("run.others")) + "</span>" : "") + "</div>";
   const list = rows.length ? '<ul class="run-list">' + rows.join("") + "</ul>" : "";
   const tail = recent.length
-    ? '<div class="run-recent muted small">' + esc(t("run.recent")) + " " +
-      recent.map((item) => txLink(item.hash) + " (" + t("run.ago", { s: item.ageSeconds }) + ")").join(" · ") + "</div>"
+    ? '<div class="run-recent muted small">' + esc(t("run.recent")) + "</div>" +
+      recent.map((item) => '<div class="run-recent-row">' + txLink(item.hash) + ' <span class="muted small">(' + esc(t("run.ago", { s: item.ageSeconds })) + ")</span> " + viewHtml(item.hash) + "</div>").join("")
     : "";
   void short;
   return { markup: head + list + tail, active };
@@ -146,8 +158,10 @@ export function render(): void {
   const root = typeof document === "undefined" ? null : document.querySelector<HTMLElement>("#running");
   if (!root) return;
   const { markup, active } = html();
+  const top = root.scrollTop;
   root.className = "running" + (active ? " live" : "");
   root.innerHTML = markup;
+  root.scrollTop = top;
 }
 
 /** Call after the page shell is drawn (also after a language switch). */

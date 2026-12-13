@@ -11,6 +11,7 @@ import { DEMO_NAMES } from "../../off-chain/src/demoNames.js";
 import type { ActEvent, ActRequest, BusyBody } from "../../off-chain/src/server/agentApi.js";
 import { t, type Key } from "./i18n.js";
 import { setPending, startJob, update, type Job } from "./running.js";
+import { applyEvent, ownerText, refShort } from "./utxoview.js";
 
 export type DoneEvent = Extract<ActEvent, { type: "done" }>;
 
@@ -51,6 +52,15 @@ function labelOf(request: ActRequest): string {
 }
 
 function busyNote(body: BusyBody): string {
+  // Say which UTxOs the tx in flight is spending, and whether this action spends from the same owner.
+  const spends = body.contention ?? [];
+  if (spends.length) {
+    const same = spends.filter((item) => item.overlaps);
+    const shown = (same.length ? same : spends).slice(0, 2);
+    const refs = shown.map((item) => refShort(item.ref) + " (" + ownerText(item.kind, item.owner) + ")").join(", ");
+    if (same.length) return t("run.why.utxo", { refs, owner: ownerText(same[0]!.kind, same[0]!.owner) });
+    return t("run.why.spending", { refs });
+  }
   const flight = body.pending?.inFlight;
   if (body.reason === "mempool") return t("run.why.mempool", { n: body.pending?.mempool?.length ?? 1 });
   return t("run.why.inflight", { what: flight ? flight.action + " · " + flight.step : "…" });
@@ -110,7 +120,10 @@ async function attempt(request: ActRequest, onEvent: (event: ActEvent) => void, 
       update(job, { status: "building", note: undefined });
       const done = await readStream(response, request, onEvent, job);
       update(job, { status: done.error ? "failed" : "confirmed", note: done.error, txHash: done.txHashes[done.txHashes.length - 1] ?? job.txHash });
-      if (done.error?.startsWith("busy")) throw new ActError("busy", t("api.busy"));
+      if (done.error?.startsWith("busy")) {
+        const both = /UTxO (\S+…#\d+)/.exec(done.error);
+        throw new ActError("busy", both ? t("run.why.both", { id: both[1]! }) : t("api.busy"));
+      }
       return done;
     }
   } catch (error) {
@@ -144,6 +157,20 @@ async function readStream(response: Response, request: ActRequest, onEvent: (eve
       update(job, { step: what, status: event.status === "confirmed" ? "confirmed" : "building", txHash: event.txHash ?? job.txHash });
     }
     if (event.type === "submitted") update(job, { status: "submitted", txHash: event.txHash });
+    if (event.type === "batches" || event.type === "tx" || event.type === "batch") {
+      job.plan = applyEvent(job.plan, event);
+      const plan = job.plan;
+      if (plan) {
+        const total = plan.nodes.length;
+        const confirmed = plan.nodes.filter((node) => node.status === "confirmed").length;
+        const sent = plan.nodes.filter((node) => node.hash).length;
+        update(job, {
+          step: t("run.progress", { n: confirmed, total }),
+          status: sent === total && total > 0 ? "submitted" : "building",
+          txHash: event.type === "tx" && event.hash ? event.hash : job.txHash,
+        });
+      }
+    }
     onEvent(event);
   };
   for (;;) {

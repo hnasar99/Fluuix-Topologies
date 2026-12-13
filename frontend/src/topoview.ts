@@ -20,6 +20,7 @@ import { act } from "./api.js";
 import { drawGraph } from "./graph.js";
 import { t } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh, type PreprodFile } from "./net.js";
+import { applyEvent, planWithViews, viewHtml, type PlanState } from "./utxoview.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, SIMULATED, txLink, txUrl } from "./ui.js";
 
 type Source = "live" | "ring" | "synthetic";
@@ -214,6 +215,8 @@ async function runBalancer(
   const status = el("div", "muted small", t("topo.b.building"));
   actions.append(status);
   const sent: string[] = [];
+  const planBox = el("div", "plan-box");
+  actions.append(planBox);
   let remaining = plans.slice();
   const attempt = async (): Promise<void> => {
     status.className = "muted small";
@@ -221,18 +224,27 @@ async function runBalancer(
     try {
       const { live } = await chain();
       // The server rechecks each mandate's caps and allowlist, signs and submits.
-      // One request per move, so a failed move is retried without repeating the others.
-      while (remaining.length) {
-        const plan = remaining[0]!;
-        const done = await act({ action: "capital", moves: [{ source: plan.source, total: plan.total, split: plan.split }] }, () => undefined);
+      // One request with every move: the server batches them (each move spends its own
+      // mandate and wallet, so they go out in parallel). After a failure only the moves
+      // that did not land are sent again.
+      if (remaining.length) {
+        let plan: PlanState | undefined;
+        const done = await act({ action: "capital", moves: remaining.map((item) => ({ source: item.source, total: item.total, split: item.split })) }, (event) => {
+          if (event.type === "batches" || event.type === "tx" || event.type === "batch") {
+            plan = applyEvent(plan, event);
+            planBox.innerHTML = planWithViews(plan);
+          }
+        });
+        const landed = (done.steps ?? []).map((step) => step.txHashes.length > 0);
+        sent.push(...done.txHashes.filter((hash) => !sent.includes(hash)));
+        remaining = remaining.filter((_, index) => !landed[index]);
         if (done.error) throw new Error(done.error);
-        sent.push(...done.txHashes);
-        remaining = remaining.slice(1);
+        remaining = [];
       }
       await new Promise((resolve) => setTimeout(resolve, 4000));
       const fresh = await refresh();
       const now = live.mandateBalances(fresh);
-      status.innerHTML = `${sent.map((hash) => txLink(hash, hash)).join("<br>")}<h4>${t("topo.b.after")}</h4>${compareTable(before, now, nameOf)}`;
+      status.innerHTML = `${sent.map((hash) => txLink(hash, hash) + viewHtml(hash)).join("")}<h4>${t("topo.b.after")}</h4>${compareTable(before, now, nameOf)}`;
     } catch (error) {
       status.className = "neg";
       status.innerHTML = `${esc(errorText(error))}${sent.length ? "<br>" + sent.map((hash) => txLink(hash, hash)).join("<br>") : ""}<div class="actions"><button type="button" id="bal-retry">${t("topo.b.retry")}</button></div>`;

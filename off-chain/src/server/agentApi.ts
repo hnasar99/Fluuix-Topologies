@@ -18,10 +18,12 @@ import { planSettlement, settleBatch, type Party, type RegisteredObligation } fr
 import { readObligationDatum } from "../plutusData.js";
 
 import { DEMO_NAMES } from "../demoNames.js";
-import { demoWallet, executeSelection, type ExecEvent, type StepResult } from "../executor.js";
+import { demoWallet, executeSelectionParallel, type ExecEvent, type StepResult } from "../executor.js";
 import { readLiveState, selectOnLive, type PreprodRecord } from "../liveState.js";
 import { openBlockfrost, outputAddress, setSubmitHook, utxoRef } from "../protocol.js";
-import { registerKeyObligation, rerunRing, type RerunEvent } from "../rerun.js";
+import { registerKeyObligation, rerunRing, rerunRingParallel, type RerunEvent } from "../rerun.js";
+import { makeLabeler } from "../labels.js";
+import type { TxEvent } from "../parallel.js";
 import type { Selection, SplitLeg, TopologyStep } from "../topologies.js";
 import { allow, envFlag, envNumber } from "./guards.js";
 
@@ -32,7 +34,7 @@ export type Leg = { debtor: string; creditor: string; amount: number };
 export type ActRequest =
   | { action: "agent"; instruction?: string; lang?: "en" | "es" }
   | { action: "capital"; moves: Move[]; lang?: "en" | "es" }
-  | { action: "rerun"; legs: Leg[]; settle?: boolean }
+  | { action: "rerun"; legs: Leg[]; settle?: boolean; /** Tx hashes of legs already registered in an earlier attempt (null: register it). */ registered?: (string | null)[] }
   /** One obligation of a ring, registered on its own so a failed step can be retried alone. */
   | { action: "register"; leg: Leg }
   /** Settle a ring whose obligations are already registered (their tx hashes, in the order of legs). */
@@ -41,8 +43,10 @@ export type ActRequest =
 /** What the server knows right now. The in-flight lock is per instance; the mempool and the recent txs are read from the chain. */
 export type Pending = {
   at: number;
-  inFlight: { action: string; step: string; startedAt: number; txHashes: string[] } | null;
+  inFlight: { action: string; step: string; startedAt: number; txHashes: string[]; spends?: { ref: string; owner: string; kind: string }[] } | null;
   mempool: string[];
+  /** What each mempool tx spends, from the node's mempool view. */
+  mempoolSpends?: Record<string, { ref: string; owner: string; kind: string }[]>;
   recent: { hash: string; ageSeconds: number }[];
 };
 
@@ -52,9 +56,28 @@ export type ActEvent =
   | { type: "submitted"; txHash: string }
   | ({ type: "step" } & ExecEvent)
   | ({ type: "rerun" } & RerunEvent)
+  | TxEvent
   | { type: "done"; txHashes: string[]; steps?: { kind: string; txHashes: string[]; error?: string }[]; error?: string };
 
-export type BusyBody = { error: "busy"; message: string; retryAfterSeconds: number; reason: "in_flight" | "mempool"; pending: Pending };
+/** A UTxO that an in-flight tx spends. `overlaps`: the request also spends from the same owner (same wallet or mandate). */
+export type Contention = { ref: string; owner: string; kind: string; overlaps: boolean; txHash?: string };
+
+export type BusyBody = { error: "busy"; message: string; retryAfterSeconds: number; reason: "in_flight" | "mempool"; pending: Pending; contention?: Contention[] };
+
+/** Owners ("wallet:andes", "mandate:sur") whose UTxOs a request spends. null: unknown until the agent plans. */
+export function wantedOwners(request: ActRequest): Set<string> | null {
+  switch (request.action) {
+    case "capital":
+      return new Set(request.moves.flatMap((move) => ["wallet:" + move.source, "mandate:" + move.source]));
+    case "rerun":
+    case "settle":
+      return new Set(request.legs.map((leg) => "wallet:" + leg.debtor));
+    case "register":
+      return new Set(["wallet:" + request.leg.debtor]);
+    default:
+      return null;
+  }
+}
 
 export type ApiEnv = {
   SIGNING_ENABLED?: string;
@@ -71,7 +94,14 @@ export type Precheck =
   | { ok: true; run: (emit: (event: ActEvent) => void) => Promise<void> };
 
 const IDS = new Set(DEMO_NAMES.map((item) => item.id));
-const BUSY = /BadInputsUTxO|UnknownInput|Unknown transaction input|already been spent|ValueNotConservedUTxO|OutsideValidityInterval/i;
+/** A ledger rejection names the UTxO two txs both wanted to spend; keep that, say it plainly. */
+export function contention(message: string): string {
+  if (!BUSY.test(message)) return message;
+  const ref = /([0-9a-f]{64})(?:#|"?,?\s*"?(?:index|outputIndex)"?\s*:?\s*)(\d+)/i.exec(message);
+  const short = ref ? ref[1]!.slice(0, 8) + "…#" + ref[2] : null;
+  return short ? "busy: both txs wanted to spend UTxO " + short + " and the ledger took the other first. Retry." : "busy: another transaction spent the same UTxO first. Retry.";
+}
+const BUSY = /the ledger refused the transaction|BadInputsUTxO|UnknownInput|Unknown transaction input|already been spent|ValueNotConservedUTxO|OutsideValidityInterval/i;
 
 /** One JSON line per event, so "vercel logs" can explain a busy answer afterwards. */
 const log = (event: string, data: Record<string, unknown> = {}) => console.log(JSON.stringify({ at: new Date().toISOString(), event, ...data }));
@@ -128,7 +158,17 @@ export function parseRequest(raw: unknown, maxMock: number): ActRequest {
       creditor: id(leg.creditor, "creditor"),
       amount: int(leg.amount, 1, maxMock, "amount"),
     }));
-    return { action: "rerun", legs, settle: body.settle !== false };
+    let registered: (string | null)[] | undefined;
+    if (body.registered !== undefined) {
+      if (!Array.isArray(body.registered) || body.registered.length !== legs.length) throw new ApiError(400, "bad_request", "registered: one entry per leg (a tx hash or null)");
+      registered = body.registered.map((hash) => {
+        if (hash === null || hash === "") return null;
+        const text = String(hash).toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(text)) throw new ApiError(400, "bad_request", "registered: tx hashes of 64 hex characters");
+        return text;
+      });
+    }
+    return { action: "rerun", legs, settle: body.settle !== false, registered };
   }
   const leg = (raw: Record<string, unknown>): Leg => ({
     debtor: id(raw.debtor, "debtor"),
@@ -168,7 +208,8 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
   let provider: BlockfrostProvider | null = null;
   let builder: TxBuilder | null = null;
   /** The lock of this instance. It always carries a start time, so a lock that outlives the function limit is stale and ignored. */
-  type Lock = { action: string; step: string; startedAt: number; txHashes: string[] };
+  type Lock = { action: string; step: string; startedAt: number; txHashes: string[]; spends: { ref: string; owner: string; kind: string }[] };
+  const labeler = makeLabeler(record);
   const LOCK_TTL_MS = envNumber(env.LOCK_TTL_SECONDS, 330) * 1000;
   let lock: Lock | null = null;
   const held = (now = Date.now()) => {
@@ -234,7 +275,15 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
     if (cached && now - cached.at < 6_000) return { ...cached.value, inFlight: held(now) };
     if (!upstream) return { at: now, inFlight: held(now), mempool: [], recent: [] };
     const [mempool, recent] = await Promise.all([mempoolHashes(), recentTxs(now)]);
-    const value: Pending = { at: now, inFlight: null, mempool, recent };
+    const mempoolSpends: Record<string, { ref: string; owner: string; kind: string }[]> = {};
+    await Promise.all(
+      mempool.slice(0, 6).map(async (hash) => {
+        const tx = await rest<{ inputs: { address: string; tx_hash: string; output_index: number; reference?: boolean; collateral?: boolean }[] }>("/mempool/" + hash).catch(() => null);
+        const inputs = tx?.body?.inputs?.filter((item) => !item.reference && !item.collateral);
+        if (inputs) mempoolSpends[hash] = inputs.map((item) => ({ ref: item.tx_hash + "#" + item.output_index, owner: labeler(item.address).label, kind: labeler(item.address).kind }));
+      }),
+    );
+    const value: Pending = { at: now, inFlight: null, mempool, mempoolSpends, recent };
     cached = { at: now, value };
     return { ...value, inFlight: held(now) };
   }
@@ -259,18 +308,24 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
       const request = parseRequest(raw, maxMock);
       if (!allow("act:" + ip, perIp, 10 * 60_000)) return fail(429, "rate_limited", "Too many actions from this address. Try again in a few minutes.", 120);
       const now = Date.now();
-      const busy = async (reason: "in_flight" | "mempool", message: string, retry: number): Promise<Precheck> => ({
-        ok: false,
-        status: 409,
-        body: { error: "busy", message, retryAfterSeconds: retry, reason, pending: await status(now).catch(() => ({ at: now, inFlight: held(now), mempool: [], recent: [] })) },
-      });
+      const wanted = wantedOwners(request);
+      const busy = async (reason: "in_flight" | "mempool", message: string, retry: number): Promise<Precheck> => {
+        const pending = await status(now).catch(() => ({ at: now, inFlight: held(now), mempool: [], recent: [] }) as Pending);
+        // What the tx in flight is spending, and whether this request spends from the same owners.
+        const spends = [
+          ...(pending.inFlight?.spends ?? []).map((item) => ({ ...item, txHash: undefined as string | undefined })),
+          ...Object.entries(pending.mempoolSpends ?? {}).flatMap(([hash, list]) => list.map((item) => ({ ...item, txHash: hash }))),
+        ];
+        const contention: Contention[] = spends.slice(0, 8).map((item) => ({ ...item, overlaps: Boolean(wanted?.has(item.kind + ":" + item.owner)) }));
+        return { ok: false, status: 409, body: { error: "busy", message, retryAfterSeconds: retry, reason, pending, contention } };
+      };
       const current = held(now);
       if (current) {
         log("busy", { reason: "in_flight", holder: current.action, step: current.step, heldSeconds: Math.round((now - current.startedAt) / 1000) });
         return busy("in_flight", "Another action is being signed (" + current.action + ", " + current.step + "). Retry in a few seconds.", 10);
       }
       chain();
-      const mine: Lock = { action: request.action, step: "checking", startedAt: now, txHashes: [] };
+      const mine: Lock = { action: request.action, step: "checking", startedAt: now, txHashes: [], spends: [] };
       lock = mine;
       // Whatever happens next, this lock is released: by run()'s finally, by the
       // early returns below, or by the TTL if the function is cut off.
@@ -303,7 +358,12 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
           run(request, (event) => {
             if (event.type === "step") mine.step = event.status + " " + (event.index + 1);
             if (event.type === "rerun") mine.step = event.kind + " " + event.status;
-            const hash = (event as { txHash?: string }).txHash;
+            if (event.type === "tx") {
+              mine.step = event.id + " " + event.status;
+              // What the in-flight txs spend, read from the built bodies: it explains a busy answer.
+              if (event.view) for (const item of event.view.inputs) if (!mine.spends.some((spend) => spend.ref === item.ref)) mine.spends.push({ ref: item.ref, owner: item.owner, kind: item.kind });
+            }
+            const hash = (event as { txHash?: string; hash?: string }).txHash ?? (event as { hash?: string }).hash;
             if (hash && !mine.txHashes.includes(hash)) mine.txHashes.push(hash);
             emit(event);
           }).finally(() => {
@@ -324,7 +384,7 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
 
   const finish = (results: StepResult[]) => {
     const failed = results.find((item) => item.error);
-    const error = failed?.error && BUSY.test(failed.error) ? "busy: another transaction spent the same UTxO first. Retry." : failed?.error;
+    const error = failed?.error ? contention(failed.error) : failed?.error;
     return {
       type: "done" as const,
       txHashes: results.flatMap((item) => item.txHashes),
@@ -404,7 +464,8 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
           const wallet = await demoWallet(provider, party);
           parties.push({ id: party, wallet, address: await wallet.getChangeAddress() });
         }
-        const out = await rerunRing({
+        // Registrations of different debtors go out together; the settlement is chained behind them.
+        const out = await rerunRingParallel({
           builder,
           provider,
           deployment: record.deployment,
@@ -413,9 +474,13 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
           legs: request.legs.map((leg) => ({ ...leg, amount: BigInt(leg.amount) })),
           due: BigInt(Date.now() + 10 * 24 * 60 * 60 * 1000),
           settle: request.settle,
-          onEvent: (event) => emit(plain({ type: "rerun", ...event })),
+          registered: request.registered,
+          label: labeler,
+          emit: (event) => emit(plain(event)),
         });
-        emit({ type: "done", txHashes: [...out.registrations, ...(out.settlement ? [out.settlement] : [])] });
+        const failed = out.results.find((item) => item.error);
+        const hashes = [...out.registrations.filter((hash): hash is string => Boolean(hash)), ...(out.settlement ? [out.settlement] : [])];
+        emit({ type: "done", txHashes: hashes, ...(failed ? { error: contention(failed.error!) } : {}) });
         return;
       }
       const state = await readLiveState(provider, record);
@@ -439,20 +504,22 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
         selection = { instruction: { kind: "balancer" }, steps, narrative: [] } as unknown as Selection;
       }
       emit({ type: "plan", ...summary(selection) });
-      const results = await executeSelection({
+      const results = await executeSelectionParallel({
         builder,
         provider,
         record,
         state,
         selection,
+        label: labeler,
         onEvent: (event) => emit({ type: "step", ...event }),
+        emit: (event) => emit(plain(event)),
       });
       emit(finish(results));
     } catch (error) {
       setSubmitHook(null);
       const message = error instanceof Error ? error.message : String(error);
       log("run_error", { action: request.action, message: message.slice(0, 300) });
-      emit({ type: "done", txHashes: [], error: BUSY.test(message) ? "busy: another transaction spent the same UTxO first. Retry." : message });
+      emit({ type: "done", txHashes: [], error: contention(message) });
     }
   }
 

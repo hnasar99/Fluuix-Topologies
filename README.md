@@ -189,11 +189,32 @@ Earlier, the same functions bundled for Vercel and served locally against prepro
 | Same request: balancer Pampeana → Andes 30 (Capital) | [`5c70e8ff…`](https://preprod.cardanoscan.io/transaction/5c70e8ffc0d96c59fedb6c754639077d7cb24c6590d10384717909072acb67b6) |
 | Capital Sur 10 → Andes, sent together with a second request that got `409 busy` | [`b1f5c868…`](https://preprod.cardanoscan.io/transaction/b1f5c86886bceb2dfb85d7bf45c3776ae5870d4968ddcfa63c9fa5e6a3d2d924) |
 
+### Parallel execution, chained txs and the eUTXO view
+
+An action is not run tx by tx. The server turns it into a **conflict graph** and colors it into batches (`off-chain/src/parallel.ts`, `planBatches`):
+
+- Two txs **conflict** when they spend from the same owner (the UTxOs of one wallet, or one mandate) or when one needs the output of the other. A greedy coloring in dependency order gives the batches (the Radar's "lotes" idea, here for execution).
+- The txs of a batch share no input, so they are built, signed and **submitted together**. The build reads each tx's inputs from the built body and the server reports whether the batch really shares none (`disjoint`).
+- A tx that depends on an earlier one is **chained**: it is built on the earlier tx's unconfirmed outputs, computed locally from the built body (Mesh `after`), and submitted **without waiting for a block**. In *Run it again* the three registrations are batch 1 and the settlement is batch 2: it spends the three obligation outputs and Andes' change, none of which is in a block yet.
+- A tx that cannot be chained (a second Capital from the same mandate reads the confirmed mandate datum) waits for the block of the tx before it. The plan says so.
+- If a tx fails, the txs that need it are skipped, and "Retry from this step" sends the hashes of the registrations already confirmed so they are not registered twice.
+
+Chaining worked on preprod through the Blockfrost-compatible endpoint (Demeter); the fallback of splitting the signer's UTxOs was not needed. Evidence from the public deployment (13 Dec 2026): in each run all four txs were submitted within about 7 s, before the first was confirmed. In the first two runs below all four landed **in the same block**, the settlement after the three registrations in block order; in a third run (from a script, while a second request was refused as busy) the three registrations shared a block and the settlement landed in the next one.
+
+| Run | Txs | Block |
+| --- | --- | --- |
+| Run it again, browser (EN) | [`e4229dcf…`](https://preprod.cardanoscan.io/transaction/e4229dcf4922ae363a7403f747da2052926dfbdfaa107281f5d9799eb02c9cb5) [`39e35886…`](https://preprod.cardanoscan.io/transaction/39e3588629a5f8aa01260943eee180a3e2885b8712b235eb8bec5f5945cb95f6) [`d6df3ac1…`](https://preprod.cardanoscan.io/transaction/d6df3ac1383ee0114ce681b6e65d16fd0d6b25b7bd37d0d04a42705824b98ac1), settle [`5027adb4…`](https://preprod.cardanoscan.io/transaction/5027adb4fa12a6a0418b0d8f8d3cc5a811deca9c5a04eba430af0a17001a912f) | 5523621 (tx index 14, 16, 15, 17) |
+| Run it again, second click right after | [`2d6da3da…`](https://preprod.cardanoscan.io/transaction/2d6da3da42e61177c192a681b314c3c23d6f2bb81e380c9692af58d9b86100c9) [`0e39fff2…`](https://preprod.cardanoscan.io/transaction/0e39fff24fe8257c8aff447b42b17691d4a28c7a6491cea133e5d4edb406de10) [`d9804d7e…`](https://preprod.cardanoscan.io/transaction/d9804d7e92b3409fb9e2d90bcacca24759eb405ac8b69cb13b8efbfdbe2c406f), settle [`29c958c3…`](https://preprod.cardanoscan.io/transaction/29c958c3c8057e522ac93f070b7146123be4a84a6e6caee54c32954221cb7fb2) | 5523636 |
+| Three Capital moves from three mandates in one request | [`c2b6246a…`](https://preprod.cardanoscan.io/transaction/c2b6246adfc3eeea8785cfdda75d84e52d589092b747e071245a1fa53be3e2dd) [`00fdab7a…`](https://preprod.cardanoscan.io/transaction/00fdab7a99aca5bc35eae1e8b9ccb72f8f4b3298a904e0b3934f030089bd5df7) [`2fb4ffa5…`](https://preprod.cardanoscan.io/transaction/2fb4ffa562b930c37970c77c989c4e27c76f8285b0556b2834efcfaa7c759036) (local functions against preprod) | 5523602 |
+
+**eUTXO view.** Every tx row (the *Running now* panel, the *Run it again* and *Ask the agent* timelines, the history) has a collapsible "eUTXO view": the inputs consumed (short `txhash#ix`, owner: wallet, mandate, obligation script; datum yes/no; the redeemer: Capital, Settle, Register for mandate spends, the script label for the others; "spends output of tx … (unconfirmed)" for chained inputs), the reference inputs, the outputs created (owner, mock and tADA, datum yes/no, NFT) and the batch ("no shared inputs"). For a tx that the server just built, it is read from the built tx body (inputs, outputs and redeemers) before the tx is even in a block; for any other tx it is read from the chain through `/txs/<hash>/utxos` and `/redeemers`. Nothing is filled in by hand. When a request is busy, the panel names the UTxOs the tx in flight is spending and whether the request spends from the same wallet or mandate; when the ledger itself refuses a tx for a spent input, the message names that UTxO.
+
 Guards on the signing endpoint:
 
 - `SIGNING_ENABLED`: kill switch. Anything other than `true` answers `503` and signs nothing; the reads keep working.
-- Per IP: 6 actions per 10 minutes. At most 500 mock per action.
-- One action in flight per instance, plus a mempool check on the demo addresses, answered with `409 busy, retry`.
+- Per IP: 24 requests per 10 minutes. At most 500 mock per action.
+- One action in flight per instance, held until its txs are confirmed (with a start time and a 330 s TTL, so a cut-off function cannot leave it stuck; always released in `finally`), plus a mempool check on the demo addresses, answered with `409 busy` and what is in flight. The txs of one action are chained, so they never trip the lock. The browser retries a busy answer with backoff for up to 90 s while *Running now* shows what it waits for.
+- `GET /api/agent/act` returns what the server knows (the action in flight and the UTxOs it spends, the demo txs in the mempool, the recent ones); the *Running now* panel under the tabs polls it, so it also shows other visitors' txs. The server logs one JSON line per lock, busy, release and error.
 - Daily cap: 80 preprod transactions, counted **on chain** from the demo wallets' history since 00:00 UTC, so it holds across instances.
 - Serverless instances share no memory, so the rate limit and the lock hold per instance. The cross-instance lock is the ledger itself: two transactions that spend the same mandate or wallet UTxO cannot both land, and the loser's error is answered as "busy, retry". No external store (KV/Redis) is used.
 
@@ -202,6 +223,8 @@ Limits, stated plainly:
 - **The signing keys are the mandate owner keys, and they are the published demo wallets** in [`off-chain/src/demoWallets.ts`](off-chain/src/demoWallets.ts) (preprod, worth nothing). The separate agent keys of the preprod mandates were lost, so the agent-key path is not exercised on preprod; for `Capital` the validator accepts the owner or the agent key, with the same caps and allowlist. Because the keys are public, anyone could sign with them outside this API: what protects the funds is the on-chain mandate (caps of 1,000,000 mock per tx and per period, the allowlist of mandate scripts, expiry), not key secrecy.
 - The preprod mandates expire on **20 Dec 2026 (00:24 UTC)**. After that, `Capital` and agent settlement are refused on chain and the demo's actions will fail; the reads keep working.
 - Each `Capital` tx brings about 9 tADA from the signer's wallet for the fee and the 2.5 tADA receipts; what is left over stays in the source mandate (with its datum, so the owner can withdraw it). The demo wallets hold a few hundred tADA each, which covers the hackathon.
+- Chaining relies on the node accepting txs that spend outputs still in the mempool; it did on preprod, but a restart or a rollback of an unconfirmed parent would fail the children (they are reported as failed and can be retried). Right after a block, the indexer behind the endpoint can lag a few seconds: a second action that reads a mandate it just spent may be refused by the ledger, and is answered as busy.
+- The lock and the rate limit are per serverless instance; the in-flight panel's mempool and recent lists are global (read from the chain).
 - The rotating pool is a simulation; no validator exists for it.
 - tADA only pays fees and min-UTxO; debts settle in the mock token. Any Cardano stablecoin can be the metered asset.
 - `Capital` transactions sent before this change left the fee leftover as a change output without a datum at the source mandate; on testnet that tADA stays locked. Since this change the leftover is folded into the continuing mandate output (see below).
@@ -217,7 +240,7 @@ vercel env add SIGNING_ENABLED production                    # true, or false to
 vercel deploy --prebuilt --prod
 ```
 
-Optional: `DAILY_TX_CAP` (80), `ACT_PER_IP_PER_10MIN` (6), `MAX_MOCK_PER_ACTION` (500). The MCP tools `distribute_capital` and `apply_topology` send their executions to the same endpoint when `TOPOLOGIES_API_URL` is set, so there is one place that signs.
+Optional: `DAILY_TX_CAP` (80), `ACT_PER_IP_PER_10MIN` (24), `MAX_MOCK_PER_ACTION` (500), `LOCK_TTL_SECONDS` (330). The MCP tools `distribute_capital` and `apply_topology` send their executions to the same endpoint when `TOPOLOGIES_API_URL` is set, so there is one place that signs.
 
 ## Live dashboard
 

@@ -7,6 +7,7 @@ import { netDebtors } from "../../off-chain/src/topologies.js";
 import { act } from "./api.js";
 import { t } from "./i18n.js";
 import { connected, refresh } from "./net.js";
+import { applyEvent, planHtml, viewHtml, type PlanState } from "./utxoview.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, txLink } from "./ui.js";
 
 const DEFAULT = [
@@ -108,16 +109,18 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
     row.status = status;
     row.text = text;
   };
+  let plan: PlanState | undefined;
+  const waitText = () => t("run.s.waiting");
   const paint = (extra = "") => {
-    box.innerHTML = `<h3>${t("rerun.timeline")}</h3><ol class="timeline">${rows
-      .map((row) => `<li class="${row.status}"><span>${esc(row.label)}</span><span>${row.hash ? txLink(row.hash) + " " : ""}${badge(row.text, row.status === "done" ? "ok" : row.status === "failed" ? "warn" : "muted")}</span></li>`)
+    box.innerHTML = `<h3>${t("rerun.timeline")}</h3>${planHtml(plan)}<ol class="timeline">${rows
+      .map((row) => `<li class="${row.status}"><span>${esc(row.label)}</span><span>${row.hash ? txLink(row.hash) + " " : ""}${badge(row.text, row.status === "done" ? "ok" : row.status === "failed" ? "warn" : "muted")}</span>${row.hash ? `<span class="ev-wrap">${viewHtml(row.hash)}</span>` : ""}</li>`)
       .join("")}</ol>${extra}`;
     box.querySelector("#retry")?.addEventListener("click", () => void go());
   };
-  const registered: (string | undefined)[] = ring.map(() => undefined);
+  // Hashes of the registrations that are confirmed, kept across retries.
+  const registered: (string | null)[] = ring.map(() => null);
   let settled = false;
   let before: LiveState | null = null;
-  const waitText = () => t("run.s.waiting");
 
   async function go(): Promise<void> {
     buttons.forEach((button) => (button.disabled = true));
@@ -129,51 +132,47 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
         before = await refresh();
         set(rows[0]!, "done", t("rerun.ready"));
       }
-      for (const [index, leg] of ring.entries()) {
-        if (registered[index]) continue;
-        const row = rows[1 + index]!;
-        current = row;
-        set(row, "busy", t("rerun.signBoth"));
-        row.hash = undefined;
+      if (!settled) {
+        // One request: the server plans the batches (registrations of different
+        // debtors share no input, so they go out together) and chains the
+        // settlement behind them without waiting for a block.
+        for (const [index, row] of rows.slice(1, 1 + ring.length).entries()) {
+          if (registered[index]) continue;
+          row.hash = undefined;
+          set(row, "busy", t("rerun.signBoth"));
+        }
+        const settleRow = settle ? rows[1 + ring.length]! : undefined;
+        if (settleRow) {
+          settleRow.hash = undefined;
+          set(settleRow, "waiting", t("rerun.chained"));
+        }
+        plan = undefined;
         paint();
-        const done = await act(
-          { action: "register", leg },
-          (event) => {
-            if (event.type === "submitted") {
-              row.hash = event.txHash;
-              set(row, "busy", t("run.s.submitted"));
-              paint();
+        const rowOf = (id: string) => (id === "settle" ? settleRow : rows[1 + Number(id.slice(3))]);
+        const done = await act({ action: "rerun", legs: ring, settle, registered }, (event) => {
+          if (event.type !== "batches" && event.type !== "tx" && event.type !== "batch") return;
+          plan = applyEvent(plan, event);
+          if (event.type === "tx") {
+            const row = rowOf(event.id);
+            if (!row) return;
+            current = row;
+            if (event.hash) row.hash = event.hash;
+            if (event.status === "building") set(row, "busy", event.hash ? t("rerun.built") : t("rerun.signBoth"));
+            if (event.status === "waiting") set(row, "waiting", waitText());
+            if (event.status === "submitted") set(row, "busy", t("run.s.submitted"));
+            if (event.status === "confirmed") {
+              set(row, "done", t("agent.confirmed"));
+              if (event.id === "settle") settled = true;
+              else registered[Number(event.id.slice(3))] = event.hash ?? null;
             }
-          },
-          { onWait: () => { set(row, "waiting", waitText()); paint(); } },
-        );
+            if (event.status === "failed") set(row, "failed", t("agent.failed"));
+            if (event.status === "skipped") set(row, "waiting", t("ev.skipped"));
+          }
+          paint();
+        });
+        // Registrations that confirmed stay confirmed even when the action failed later.
+        for (const [index, hash] of done.txHashes.slice(0, ring.length).entries()) if (!registered[index] && !done.error) registered[index] = hash;
         if (done.error) throw new Error(done.error);
-        registered[index] = done.txHashes[0];
-        row.hash = done.txHashes[0];
-        set(row, "done", t("agent.confirmed"));
-        paint();
-      }
-      if (settle && !settled) {
-        const row = rows[1 + ring.length]!;
-        current = row;
-        set(row, "busy", t("rerun.signDebtor", { who: nameOf(netDebtors(ring)[0] ?? "") }));
-        row.hash = undefined;
-        paint();
-        const done = await act(
-          { action: "settle", legs: ring, registered: registered as string[] },
-          (event) => {
-            if (event.type === "submitted") {
-              row.hash = event.txHash;
-              set(row, "busy", t("run.s.submitted"));
-              paint();
-            }
-          },
-          { onWait: () => { set(row, "waiting", waitText()); paint(); } },
-        );
-        if (done.error) throw new Error(done.error);
-        row.hash = done.txHashes[0];
-        set(row, "done", t("agent.confirmed"));
-        settled = true;
       }
       const last = rows[rows.length - 1]!;
       current = last;
@@ -186,8 +185,10 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
       buttons.forEach((button) => (button.disabled = false));
     } catch (error) {
       set(current, "failed", t("agent.failed"));
+      const text = errorText(error);
+      const both = /UTxO (\S+…#\d+)/.exec(text);
       paint(
-        `<p class="neg">${esc(errorText(error))}</p><p class="small muted">${t("rerun.retryNote")}</p><div class="actions"><button id="retry" type="button">${t("rerun.retry")}</button></div>`,
+        `<p class="neg">${esc(both ? t("run.why.both", { id: both[1]! }) : text)}</p><p class="small muted">${t("rerun.retryNote")}</p><div class="actions"><button id="retry" type="button">${t("rerun.retry")}</button></div>`,
       );
       buttons.forEach((button) => (button.disabled = false));
     }
