@@ -46,5 +46,16 @@ settle: _install
 measure: _install
     npx tsx src/cli.ts measure
 
+# stdio MCP server. Synthetic book by default; TOPOLOGIES_STATE selects a chain keystore.
+mcp: _install
+    npx tsx ../agents/mcp-server/src/main.ts
+
+# Devnet cycle: three mandates, one ring, settlement signed by the debtor's agent.
+agent-demo: _install
+    npx tsx ../agents/demo-agent/src/main.ts
+
+agent-demo-preprod: _install
+    npx tsx ../agents/demo-agent/src/main.ts --preprod
+
 clean:
     @rm -rf node_modules dist

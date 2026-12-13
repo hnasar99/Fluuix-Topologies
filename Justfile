@@ -66,6 +66,14 @@ pitch:
 demo:
     @just -f off-chain/Justfile demo
 
+# MCP connector for a treasury agent. Reads the synthetic book unless TOPOLOGIES_STATE is set.
+mcp:
+    @just -f off-chain/Justfile mcp
+
+# Three company agents settle a ring on a devnet, each through the MCP server.
+agent-demo: build
+    @just -f off-chain/Justfile agent-demo
+
 # Measure how many parties fit in one settlement. Needs a running devnet.
 measure:
     @just -f off-chain/Justfile measure

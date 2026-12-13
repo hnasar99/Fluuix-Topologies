@@ -1,6 +1,7 @@
 import "./style.css";
 
 import { COMPANIES, DEMO_LABEL, DEMO_RING, OBLIGATIONS, type Company } from "../../off-chain/src/demoData.js";
+import { matchLiquidity, offersFromCash } from "../../off-chain/src/liquidity.js";
 import {
   capitalEfficiency,
   classifyTopology,
@@ -26,6 +27,8 @@ const cycles = findCycles(OBLIGATIONS);
 const plan = paymentPlan(DEMO_RING, 20);
 const batches = packBatches(OBLIGATIONS, 8, 12);
 const nets = positions(OBLIGATIONS);
+const offers = offersFromCash(COMPANIES);
+const matches = matchLiquidity(offers);
 
 const app = document.querySelector("#app");
 if (!app) throw new Error("missing #app");
@@ -92,6 +95,28 @@ app.innerHTML = `
           .map(
             (batch, index) =>
               `<li>Lote ${index + 1}: ${batch.obligations.length} obligaciones, ${batch.parties.length} partes (${batch.parties.map(nameOf).join(", ")})</li>`,
+          )
+          .join("")}
+      </ul>
+    </section>
+    <section class="card wide">
+      <h2>Superávit y déficit</h2>
+      <p class="eyebrow">Datos sintéticos · token mock · sin movimiento de fondos</p>
+      <ul>
+        ${offers
+          .map((offer) => {
+            const side = offer.side === "surplus" ? "superávit" : "déficit";
+            const rate = offer.side === "surplus" ? "tasa mínima" : "tasa máxima";
+            return `<li>${nameOf(offer.company)} · ${side} ${money.format(offer.amount)} · ${offer.termDays} días · ${rate} ${(offer.rateBps / 100).toFixed(1)}%</li>`;
+          })
+          .join("")}
+      </ul>
+      <p class="eyebrow" style="margin-top:14px">Cruces propuestos</p>
+      <ul>
+        ${matches
+          .map(
+            (match) =>
+              `<li>${nameOf(match.lender)} presta ${money.format(match.amount)} a ${nameOf(match.borrower)} · ${match.termDays} días · ${(match.rateBps / 100).toFixed(1)}%</li>`,
           )
           .join("")}
       </ul>

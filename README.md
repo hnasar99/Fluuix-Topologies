@@ -19,7 +19,33 @@ Companies register bilateral obligations (debtor, creditor, amount, asset, due d
 - pays creditors and returns each debtor's surplus,
 - burns every obligation NFT in the batch.
 
-The conservation rule is in [`spec/netting.md`](spec/netting.md). A rotating pool (anillo / tanda) is designed only, in [`spec/anillo.md`](spec/anillo.md), and is not implemented.
+The conservation rule is in [`spec/netting.md`](spec/netting.md). A rotating pool (anillo / tanda) is designed only, in [`spec/anillo.md`](spec/anillo.md), and is not implemented. Treasury agents and the on-chain mandate are in [`spec/agents.md`](spec/agents.md).
+
+## Agentes de tesorería sobre Topologies
+
+El agente propone y el contrato garantiza. Lo que puede hacer no vive en el proceso del agente: vive en un mandato on-chain (`agent_mandate`). La credencial de la empresa es ese script, así que el neteo no se toca.
+
+Tres formas de conectarse:
+
+- **Agente de Fluuix**, con las mismas herramientas.
+- **Cualquier agente** (ERP o propio) por MCP. `just mcp` levanta el servidor. Sin un keystore responde el libro sintético y no firma.
+
+```json
+{
+  "mcpServers": {
+    "fluuix-topologies": {
+      "command": "just",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+- **El estudio, como respaldo.** Después del KYB, el operador escribe la clave del titular en el mandato. Esa clave puede todo, incluso revocar. No hace falta un agente para operar.
+
+Niveles: leer la posición propia; proponer una obligación o una oferta de liquidez; aceptar, que siempre pide la cofirma de la contraparte; liquidar un neteo si el mandato lo permite; mover capital solo hacia scripts de la lista y dentro de los topes. Nunca pagar a una clave arbitraria, nunca reescribir el propio mandato, nunca actuar vencido o revocado.
+
+`just agent-demo` conecta tres agentes de empresa por MCP, detectan el anillo y el deudor neto liquida en un devnet bajo su mandato. El token es mock. El diseño completo, el withdraw-0 y el cruce de superávit y déficit están en [`spec/agents.md`](spec/agents.md). El contrato de la oferta de liquidez no está: el Radar muestra los cruces del libro sintético, y la prenda de cuentas a cobrar queda como paso siguiente.
 
 ## ContractsLibrary
 
@@ -39,6 +65,9 @@ Requirements: Node 22, [Aiken](https://aiken-lang.org) v1.1.24, [just](https://g
 just build          # Aiken blueprint, then the MeshJS library
 just test           # validator tests, off-chain tests, and a Yaci round-trip
 just frontend       # Radar at http://localhost:5173
+just mcp            # MCP server for a treasury agent
+just agent-demo     # three agents settle a ring on a devnet
+just -f off-chain/Justfile agent-demo-preprod   # the same cycle on the preprod deployment, ring 100 / 80 / 70
 ```
 
 `just test` starts an ephemeral devnet when `yaci-devkit` is on `PATH`, runs the three-party settlement against it, and tears the devnet down. Without `yaci-devkit` the chain test skips.
@@ -110,6 +139,24 @@ A gateway 404 arrived after the first Andes → Sur registration had already bee
 
 The settlement asset is a Settings field. Swapping the mock token for preprod USDCx (`31dde3db98ad05feb688d4dbb146b3b6054e1246cbcef98c79b0bf66` / `5553444378`) is a Settings update, not a code change.
 
+### Agent mandates
+
+On 13 Dec 2026 the MCP demo opened a mandate for Andes, Sur and Pampeana on the same deployment and settled a new ring of 100 / 80 / 70 mock. The 10_000 / 8_000 / 7_000 ring above is a separate batch. Owners are the published demo wallets. The agent keys are ephemeral and stay out of the repository. The token is still the mock.
+
+| | Andes | Sur | Pampeana |
+| --- | --- | --- | --- |
+| Mandate | [`b9720b8c…`](https://preprod.cardanoscan.io/tokenPolicy/b9720b8cb0af51247f6070c5149e5cadf734cff5864eb239721e3cf4) | [`18102375…`](https://preprod.cardanoscan.io/tokenPolicy/181023754fd391fad8fb12d927c543287089660dd51f998016999b9c) | [`4d3d76e9…`](https://preprod.cardanoscan.io/tokenPolicy/4d3d76e92ee91a622dd94888df5d5d93fe8374ef36484bd36589d8a3) |
+| Address | [`addr_test1wzuh…`](https://preprod.cardanoscan.io/address/addr_test1wzuhyzuvkzh4zfrlvpcv29y7tjklwdx07kryav3ewg0reaql487j0) | [`addr_test1wqvp…`](https://preprod.cardanoscan.io/address/addr_test1wqvpqgm4flfer7kclvfdjf79gv58pztxph23lxvqz6veh8qrrakm2) | [`addr_test1wpxn…`](https://preprod.cardanoscan.io/address/addr_test1wpxn6ahf9m535c3dm9yg3h6atkflaqm5aumysj7nvkya3gcgx05va) |
+| Open | [`9122e7be…`](https://preprod.cardanoscan.io/transaction/9122e7be07c3d06b8cebb8da187a443fb2501f98cda99ed2fa46b5f8a75d5c7f) | [`fe4a71b1…`](https://preprod.cardanoscan.io/transaction/fe4a71b1e1501a25828e202a08c6d5f69d4e1c939dd8d42ef15a705ffa8a3403) | [`a36b842a…`](https://preprod.cardanoscan.io/transaction/a36b842a63761427ae3ba3724e604672b66764454caa9a67b9d6f62f0ec56118) |
+| Stake | [`f05bc555…`](https://preprod.cardanoscan.io/transaction/f05bc555ef5f84eedd42a54a68c7e8ac06c2d6104208eb1d581ea5a972f41f8e) | [`c5fa2ff7…`](https://preprod.cardanoscan.io/transaction/c5fa2ff7a8ebd31471b17d354e29ca27610887c27f380fa09deee91f9074487a) | [`fdda84aa…`](https://preprod.cardanoscan.io/transaction/fdda84aa0dd2d965873e514ef87ce8a61f60d98bd6ebad0515090757951e35fa) |
+
+| Step | Transaction |
+| --- | --- |
+| Register Andes → Sur, 100 | [`67f5f7977ec8f86cc3cf875c4e6818d7a0892e4522e3a2b146d0d481bb424dd2`](https://preprod.cardanoscan.io/transaction/67f5f7977ec8f86cc3cf875c4e6818d7a0892e4522e3a2b146d0d481bb424dd2) |
+| Register Sur → Pampeana, 80 | [`c72d18d74674b41afe85557aecc7692810c387d55f5b95c0ccd41dd3f1af09fd`](https://preprod.cardanoscan.io/transaction/c72d18d74674b41afe85557aecc7692810c387d55f5b95c0ccd41dd3f1af09fd) |
+| Register Pampeana → Andes, 70 | [`9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09`](https://preprod.cardanoscan.io/transaction/9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09) |
+| Settlement | [`3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00`](https://preprod.cardanoscan.io/transaction/3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00) |
+
 ## Tests
 
 `just test` runs:
@@ -121,12 +168,12 @@ The settlement asset is a Settings field. Swapping the mock token for preprod US
 ## Deviations from the design
 
 - The due date is stored and shown. Settlement does not compare it to the clock, so a batch can settle early.
-- The contract caps the haircut. It does not require the residual to land on the operator; the transaction builder sends it there.
+- The contract caps the haircut. It does not require the residual to land on the operator. A key-wallet settlement sends it there. An agent settlement leaves it on the debtor, because the mandate rejects a key output.
 - The netting credential is datum, not a script parameter, so the two scripts can be compiled. Changing it is a timelocked Settings proposal.
 - `settings_typed` needs the `NetworkSettings { config }` wrapper.
 - Devnet and preprod use the mock token. It is labeled mock and has no value. The rule never hardcodes its policy.
 - The mint handler issues one obligation per transaction. A settlement burns the whole batch at once.
-- The first commit of the working branch is the untouched `cardano-init` v0.6.1 scaffold (Aiken, MeshJS, Yaci). `main` still has the placeholder README until this branch is merged.
+- The first commit of the history is the untouched `cardano-init` v0.6.1 scaffold (Aiken, MeshJS, Yaci).
 
 ## Monetization
 
@@ -141,10 +188,11 @@ The protocol is non-custodial: the firm does not hold client funds to run a batc
 ## Layout
 
 ```
-on-chain/     Aiken validators
+on-chain/     Aiken validators, including the agent mandate
 off-chain/    MeshJS builders, radar, demo command
+agents/       MCP server and the deterministic demo agent
 frontend/     Radar de red
 devnet/       Yaci DevKit
-spec/         Netting rule, rotating-pool design, batch size
+spec/         Netting rule, agents, rotating-pool design, batch size
 blueprint/    CIP-57 blueprint written by `just build`
 ```

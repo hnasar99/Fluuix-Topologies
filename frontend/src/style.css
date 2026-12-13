@@ -53,6 +53,8 @@ h1 { font-weight: 500; font-size: 42px; margin: 6px 0 0; }
 
 .grid { display: grid; grid-template-columns: 1.3fr 0.7fr; gap: 18px; margin-top: 22px; }
 
+.wide { grid-column: 1 / -1; }
+
 .card {
   background: var(--paper);
   border: 1px solid var(--line);
