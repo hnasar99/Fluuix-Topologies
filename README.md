@@ -184,6 +184,7 @@ Agents propose, the contract guarantees. When an agent asks for more than its ma
 
 - **Pre-flight:** [`off-chain/src/attention.ts`](off-chain/src/attention.ts) (`classifyCapital`, `classifySettle`, `classifyError`). The demo API runs it before signing a Capital move and streams a `rejected` event instead of submitting.
 - **Amend:** `POST /api/agent/act` with `{"action":"amend","mandate":"pampeana","change":{"maxPerTx":150}}` or a template (`{"template":"supplier","params":{...}}`). Same guards as every action (kill switch, per-IP rate limit, lock, daily cap, mempool check). The public policy ([`validateAmendment`](off-chain/src/attention.ts)) keeps owner, agent and asset unchanged, caps within 1 to 1,000,000, period one of none/1h/1d/7d/30d, expiry within 1 hour to 400 days, the netting script always on the allowlist, and **only the demo mandate scripts can ever be allowlisted, never a key address or an unknown script**. Code: [`amend.ts`](off-chain/src/amend.ts) (reuses `renew.ts`).
+- **Mandate creation agent** ([`mandateProposer.ts`](off-chain/src/mandateProposer.ts)): deterministic, no LLM. It reads a company's payment flows (last 28 days, synthetic data) and proposes a per-tx cap (largest payment + 25%, rounded), a weekly cap (busiest week + 50%), an allowlist of only the mandates it actually pays plus the netting script, and a 90-day expiry, with the reasons in EN/ES. The owner approves and it goes through the same amend action and policy.
 - **Templates** the owner picks and adjusts: *Supplier payments*, *Intra-group rebalancing*, *Third-party agent, small payments*, and *Demo defaults (restore)*.
 - **Demo defaults** (set on 13 Dec 2026): Andes and Sur 300 per tx / 1,500 per day; Pampeana 100 per tx / 400 per day, so "over the per-tx cap" shows with small values (the public API moves at most 500 mock per action).
 - **Rounds are not interrupted by mandates** ([`rounds.ts`](off-chain/src/rounds.ts)): before a netting round runs, every company's part is simulated against its mandate (net outflow vs per-tx cap and period headroom, netting script allowlisted, `can_settle_netting`, not revoked, expires after the round closes). A company that does not pass is **left out of that round**, the netting is recomputed without it and the rest settles; an item "amend mandate to join the round" goes to the queue. If a leg still fails when the round runs, the adaptive planner settles the registered legs without that company and only the failing leg goes to the queue. This gate is the agent's policy, checked off chain against the on-chain datums; the demo ring itself is settled from the demo wallets.
@@ -241,6 +242,7 @@ Verified on preprod (13 Dec 2026):
 | Same item: **re-run** → Capital 150 Pampeana → Sur settles, item *done* | [`a7a98b1a…`](https://preprod.cardanoscan.io/transaction/a7a98b1a0b2aeafb53a9d20d1e5d052fd1ef6cb466dc8a0470bfcf535758ed33) |
 | Amend form, template *Demo defaults (restore)* | [`956fe521…`](https://preprod.cardanoscan.io/transaction/956fe521dcca7dbf7ff51c991311e02d3c725231f0d05b3e5efeed1052e82dcc) |
 | Admission gate: Andes per-tx set to 20; ring 100 / 80 / 70 → Andes (net 30) left out, `OVER_PER_TX` queued; the round shrinks to Sur → Pampeana 80: register, settle | [`5a39ae5c…`](https://preprod.cardanoscan.io/transaction/5a39ae5c71e3d8f324b06b8139d5eba5a97586afc63742fe75fe70cb0675d387) [`1b221a65…`](https://preprod.cardanoscan.io/transaction/1b221a65127f2eb659ea599c7f72de445c87ca521983b7eebd232396ff64cf91) [`f6ec8030…`](https://preprod.cardanoscan.io/transaction/f6ec8030dd96722f339b83dae731b52daae0d642ebe66b9a73b7392fd6e9e578) |
+| Mandate creation agent: proposal for Pampeana approved (owner signs), then demo defaults restored | [`27310d17…`](https://preprod.cardanoscan.io/transaction/27310d17374d36db5feccb268b9362b431796a018e9535ddbb70f39d95752e89) [`f782b1ae…`](https://preprod.cardanoscan.io/transaction/f782b1aef187c6636848db58b0a03409b714029a26aeefdf105075f1997b4082) |
 | Andes restored to the defaults | [`b7eede8a…`](https://preprod.cardanoscan.io/transaction/b7eede8aa2787882f63afefd10458ac87277198333806f0864897a0e7d3d721f) |
 
 ## Live demo
@@ -361,7 +363,7 @@ Notes:
 
 ```sh
 cd on-chain && aiken check     # 248 checks
-cd off-chain && npm test        # vitest: 127 passing, 1 skipped (the Yaci end-to-end needs a devnet)
+cd off-chain && npm test        # vitest: 132 passing, 1 skipped (the Yaci end-to-end needs a devnet)
 ```
 
 `just test` runs:

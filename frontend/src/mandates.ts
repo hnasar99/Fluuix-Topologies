@@ -23,6 +23,7 @@ import {
 } from "../../off-chain/src/attention.js";
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import { admitRound } from "../../off-chain/src/rounds.js";
+import { proposalChange, proposeMandate, SYNTHETIC_FLOWS } from "../../off-chain/src/mandateProposer.js";
 import { act } from "./api.js";
 import { lang } from "./i18n.js";
 import { connected, onLive, preprodRecord, refresh, type PreprodFile } from "./net.js";
@@ -89,6 +90,7 @@ export function renderMandates(root: HTMLElement): void {
     el("section", "card span3", '<div class="card-head"><h2>' + L("Try a rejection", "Probá un rechazo") + '</h2><span class="muted">' + L("pre-flight only: nothing is submitted until you re-run", "solo pre-chequeo: no se envía nada hasta reintentar") + '</span></div><div id="m-try"></div>'),
     el("section", "card span3", '<div class="card-head"><h2>' + L("Round admission (netting 100 / 80 / 70)", "Admisión a la ronda (netting 100 / 80 / 70)") + '</h2><span class="muted">' + L("a company joins only if its mandate covers its net and outlives the round", "una empresa entra solo si su mandato cubre su neto y vence después de la ronda") + '</span></div><div id="m-round"></div>'),
     el("section", "card span3", '<div class="card-head"><h2>' + L("Amend a mandate (owner signs)", "Enmendar un mandato (firma la dueña)") + '</h2><span class="muted">' + L("templates the owner picks and adjusts · Owner redeemer · same NFT and address", "plantillas que la dueña elige y ajusta · redeemer Owner · mismo NFT y dirección") + '</span></div><div id="m-amend"></div>'),
+    el("section", "card span3", '<div class="card-head"><h2>' + L("Mandate creation agent", "Agente creador de mandatos") + '</h2><span class="muted">' + L("proposes terms from payment flows · synthetic data · owner approves", "propone términos a partir de los flujos de pago · datos sintéticos · aprueba la dueña") + '</span></div><div id="m-creator"></div>'),
   );
   root.append(grid);
   let ctx: Ctx | null = null;
@@ -109,6 +111,7 @@ export function renderMandates(root: HTMLElement): void {
       paint();
       renderTry(root.querySelector("#m-try")!, () => ctx!);
       renderAmend(root.querySelector("#m-amend")!, () => ctx!, reload);
+      renderCreator(root.querySelector("#m-creator")!, () => ctx!, reload);
     })
     .catch((error) => {
       root.querySelector("#m-terms")!.innerHTML = '<p class="neg">' + esc(errorText(error)) + "</p>";
@@ -385,4 +388,42 @@ function renderAmend(box: Element, get: () => Ctx, reload: () => Promise<void>):
     }
   });
   fill();
+}
+
+function renderCreator(box: Element, get: () => Ctx, reload: () => Promise<void>): void {
+  const { record } = get();
+  const ids = record.mandates.map((m) => m.id);
+  box.innerHTML =
+    '<p class="muted small">' + L("Deterministic, no LLM: it reads the company's payment flows (last 28 days, synthetic data, mock token) and proposes terms with headroom. The owner approves; the same amend endpoint and checks apply.", "Determinístico, sin LLM: lee los flujos de pago de la empresa (últimos 28 días, datos sintéticos, token mock) y propone términos con margen. La dueña aprueba; aplican el mismo endpoint y los mismos chequeos.") + "</p>" +
+    '<div class="chips">' + ids.map((id) => '<button type="button" class="chip" data-propose="' + id + '">' + L("Propose for ", "Proponer para ") + cap(id) + "</button>").join("") + '</div><div id="proposal"></div>';
+  box.querySelectorAll<HTMLButtonElement>("[data-propose]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const id = b.dataset.propose!;
+      const { state } = get();
+      const proposal = proposeMandate(id, SYNTHETIC_FLOWS, ids, cap);
+      const change = proposalChange(proposal, { mandates: record.mandates, nettingHash: record.deployment.nettingHash, now: Date.now() });
+      const out = box.querySelector("#proposal")!;
+      out.innerHTML =
+        "<h4>" + cap(id) + " " + badge(L("synthetic data", "datos sintéticos"), "sim") + "</h4><ul>" + proposal.rationale[lang()].map((line) => "<li>" + esc(line) + "</li>").join("") + "</ul>" +
+        "<b>" + L("Proposed datum change", "Cambio propuesto del datum") + "</b>" + changeText(record, state, id, change) +
+        '<div class="actions"><button type="button" id="approve-proposal">' + L("Approve & sign (owner)", "Aprobar y firmar (dueña)") + '</button><span class="small" id="proposal-out"></span></div>';
+      out.querySelector("#approve-proposal")!.addEventListener("click", async (event) => {
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        const note = out.querySelector("#proposal-out")!;
+        note.textContent = L("Owner signing on preprod…", "La dueña firma en preprod…");
+        try {
+          const before = JSON.stringify(get().state.companies.find((x) => x.id === id)?.mandate?.terms, big);
+          const done = await act({ action: "amend", mandate: id, change }, () => undefined, { label: L("Proposed mandate ", "Mandato propuesto ") + cap(id) });
+          if (!done.error) await untilChanged(id, before);
+          note.innerHTML = done.error ? '<span class="neg">' + esc(done.error) + "</span>" : L("Applied: ", "Aplicado: ") + done.txHashes.map((h) => txLink(h)).join(" ");
+          await reload();
+        } catch (error) {
+          note.innerHTML = '<span class="neg">' + esc(errorText(error)) + "</span>";
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }),
+  );
 }
