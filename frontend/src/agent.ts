@@ -3,6 +3,7 @@
 
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import { checkCapital, type Selection, type TopologyStep } from "../../off-chain/src/topologies.js";
+import { act } from "./api.js";
 import { lang, t, type Key } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh } from "./net.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, SIMULATED, txLink } from "./ui.js";
@@ -70,7 +71,7 @@ async function plan(instruction: string, box: HTMLElement): Promise<void> {
     if (selection.steps.some((step) => step.onChain && !step.blocked)) {
       const actions = el("div", "actions", `<button id="run" type="button">${t("agent.run")}</button><span class="muted small">${t("agent.runNote")}</span>`);
       box.append(actions);
-      actions.querySelector("#run")!.addEventListener("click", () => void execute(selection, state, box, actions));
+      actions.querySelector("#run")!.addEventListener("click", () => void execute(instruction, selection, state, box, actions));
     }
   } catch (error) {
     box.innerHTML = `<p class="neg">${esc(errorText(error))}</p>`;
@@ -84,47 +85,42 @@ function snapshot(state: LiveState) {
   };
 }
 
-async function execute(selection: Selection, state: LiveState, box: HTMLElement, actions: HTMLElement): Promise<void> {
+async function execute(instruction: string, selection: Selection, state: LiveState, box: HTMLElement, actions: HTMLElement): Promise<void> {
   const button = actions.querySelector<HTMLButtonElement>("#run")!;
   button.disabled = true;
   const status = el("p", "muted", t("agent.signing"));
   actions.append(status);
   const nameOf = (id: string) => state.companies.find((item) => item.id === id)?.short ?? id;
   try {
-    const [{ live, provider, builder }, record] = await Promise.all([chain(), preprodRecord()]);
     const before = snapshot(state);
-    const results = await live.executeSelection({
-      builder,
-      provider,
-      record,
-      state,
-      selection,
-      onEvent: (event) => {
-        const slot = box.querySelector(`#tx-${event.index}`);
-        if (!slot) return;
-        if (event.status === "building") slot.innerHTML = badge(t("agent.sending"), "muted");
-        if (event.status === "confirmed" && event.txHash) slot.innerHTML = `${badge(t("agent.confirmed"), "ok")} ${txLink(event.txHash)}`;
-        if (event.status === "failed") slot.innerHTML = badge(t("agent.failed"), "warn");
-        if (event.status === "skipped") slot.innerHTML = badge(t(event.note === "Simulación" ? "agent.skipped.sim" : "agent.skipped.blocked"), "muted");
-      },
+    // The server runs the same selector on the state it reads, rechecks the
+    // mandate caps and the allowlist, signs and submits.
+    const done = await act({ action: "agent", instruction, lang: lang() }, (event) => {
+      if (event.type !== "step") return;
+      const slot = box.querySelector(`#tx-${event.index}`);
+      if (!slot) return;
+      if (event.status === "building") slot.innerHTML = badge(t("agent.sending"), "muted");
+      if (event.status === "confirmed" && event.txHash) slot.innerHTML = `${badge(t("agent.confirmed"), "ok")} ${txLink(event.txHash)}`;
+      if (event.status === "failed") slot.innerHTML = badge(t("agent.failed"), "warn");
+      if (event.status === "skipped") slot.innerHTML = badge(t(event.note === "Simulación" ? "agent.skipped.sim" : "agent.skipped.blocked"), "muted");
     });
-    const failed = results.find((item) => item.error);
+    void selection;
     status.textContent = t("agent.rereading");
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const after = snapshot(await refresh());
-    const hashes = results.flatMap((item) => item.txHashes);
+    const hashes = done.txHashes;
     box.append(
       el(
         "div",
         "result",
         `<h3>${t("agent.result")}</h3>
-         ${failed ? `<p class="neg">${esc(failed.error ?? "")}</p>` : ""}
+         ${done.error ? `<p class="neg">${esc(done.error)}</p>` : ""}
          <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash)).join("<br>") : t("agent.noTx")}</p>
          <div class="two"><div><h4>${t("agent.walletsMock")}</h4>${compareTable(before.wallets, after.wallets, nameOf)}</div>
          <div><h4>${t("agent.mandatesMock")}</h4>${compareTable(before.mandates, after.mandates, nameOf)}</div></div>`,
       ),
     );
-    status.textContent = failed ? t("agent.doneErr") : t("agent.done");
+    status.textContent = done.error ? t("agent.doneErr") : t("agent.done");
   } catch (error) {
     status.className = "neg";
     status.textContent = errorText(error);

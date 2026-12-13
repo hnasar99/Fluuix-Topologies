@@ -37,3 +37,8 @@ agents/.demo-state.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Vercel: the CLI's project link and the prebuilt output (scripts/build-vercel.mjs)
+.vercel/
+# Local scratch files
+off-chain/scratch/

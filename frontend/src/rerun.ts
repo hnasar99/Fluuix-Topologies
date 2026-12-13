@@ -3,10 +3,11 @@
 
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import type { RerunEvent } from "../../off-chain/src/rerun.js";
-import { DEMO_WALLETS } from "../../off-chain/src/demoWallets.js";
+import { DEMO_NAMES as DEMO_WALLETS } from "../../off-chain/src/demoNames.js";
 import { netDebtors } from "../../off-chain/src/topologies.js";
+import { act } from "./api.js";
 import { t } from "./i18n.js";
-import { chain, connected, preprodRecord, refresh } from "./net.js";
+import { connected, refresh } from "./net.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, txLink } from "./ui.js";
 
 const DEFAULT = [
@@ -101,16 +102,9 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
   };
   paint();
   try {
-    const [{ provider, builder, live }, record] = await Promise.all([chain(), preprodRecord()]);
-    const { rerunRing } = await import("../../off-chain/src/rerun.js");
     const before = await refresh();
     set(rows[0]!, "done", t("rerun.ready"));
     paint();
-    const parties = [];
-    for (const id of new Set(ring.flatMap((leg) => [leg.debtor, leg.creditor]))) {
-      const wallet = await live.demoWallet(provider, id);
-      parties.push({ id, wallet, address: await wallet.getChangeAddress() });
-    }
     let registered = 0;
     const onEvent = (event: RerunEvent) => {
       if (event.kind === "register") {
@@ -131,17 +125,11 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
       }
       paint();
     };
-    await rerunRing({
-      builder,
-      provider,
-      deployment: record.deployment,
-      settingsTx: record.settingsTx,
-      parties,
-      legs: ring.map((leg) => ({ ...leg, amount: BigInt(leg.amount) })),
-      due: BigInt(Date.now() + 10 * 24 * 60 * 60 * 1000),
-      settle,
-      onEvent,
+    // The server signs with the published demo keys of both parties and submits.
+    const done = await act({ action: "rerun", legs: ring, settle }, (event) => {
+      if (event.type === "rerun") onEvent(event);
     });
+    if (done.error) throw new Error(done.error);
     set(rows[rows.length - 1]!, "busy", "…");
     paint();
     await new Promise((resolve) => setTimeout(resolve, 4000));

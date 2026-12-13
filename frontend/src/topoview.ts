@@ -16,6 +16,7 @@ import {
   type Selection,
   type TopologyStep,
 } from "../../off-chain/src/topologies.js";
+import { act } from "./api.js";
 import { drawGraph } from "./graph.js";
 import { t } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh, type PreprodFile } from "./net.js";
@@ -213,22 +214,11 @@ async function runBalancer(
   const status = el("div", "muted small", t("topo.b.building"));
   actions.append(status);
   try {
-    const [{ live, provider, builder }, record, state] = await Promise.all([chain(), preprodRecord(), refresh()]);
-    const steps: TopologyStep[] = plans.map((plan) => ({
-      kind: "balancer",
-      onChain: true,
-      ledger: "mandates",
-      reason: `${nameOf(plan.source)} reparte ${plan.total}`,
-      capital: [{ source: plan.source, total: plan.total, split: plan.split }],
-      transfers: plan.transfers,
-      before,
-      after,
-      moved: plan.total,
-    }));
-    const selection: Selection = { instruction: { kind: "balancer" }, steps, narrative: [] };
-    const results = await live.executeSelection({ builder, provider, record, state: state as LiveState, selection });
-    const hashes = results.flatMap((item) => item.txHashes);
-    const failed = results.find((item) => item.error);
+    const { live } = await chain();
+    // The server rechecks each mandate's caps and allowlist, signs and submits.
+    const done = await act({ action: "capital", moves: plans.map((plan) => ({ source: plan.source, total: plan.total, split: plan.split })) }, () => undefined);
+    const hashes = done.txHashes;
+    const failed = done.error ? { error: done.error } : undefined;
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const fresh = await refresh();
     const now = live.mandateBalances(fresh);

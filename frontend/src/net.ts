@@ -1,12 +1,12 @@
-// Connection to preprod through a Blockfrost-compatible endpoint (frontend/.env),
-// shared by every view. Mesh is loaded lazily so the first paint is fast.
+// Connection to preprod, shared by every view. Reads go through the demo API's
+// read-only proxy (/api/bf), which holds the Blockfrost key on the server; the
+// bundle carries no key. Mesh is loaded lazily so the first paint is fast.
 
 import type { PreprodRecord, LiveState } from "../../off-chain/src/liveState.js";
 
 export const NETTING_STAKE = "stake_test17rlvm8c4u5ye7vf2x3kgzqz30am5ea4wnu48r33j5lw4pkgxq4060";
 
-const url = (import.meta.env.VITE_BLOCKFROST_URL ?? "").trim().replace(/\/$/, "");
-const projectId = (import.meta.env.VITE_BLOCKFROST_PROJECT_ID ?? "").trim();
+const url = typeof location === "undefined" ? "" : location.origin + "/api/bf";
 
 export const connected = Boolean(url);
 
@@ -27,30 +27,24 @@ export function preprodRecord(): Promise<PreprodFile> {
 }
 
 export async function rest<T>(path: string): Promise<T> {
-  if (!url) throw new Error("Falta VITE_BLOCKFROST_URL en frontend/.env");
-  const response = await fetch(url + path, { headers: projectId ? { project_id: projectId } : {} });
+  if (!url) throw new Error("No API");
+  const response = await fetch(url + path);
   if (!response.ok) throw new Error(`${response.status} en ${path}`);
   return response.json() as Promise<T>;
 }
 
 type Chain = {
   provider: import("@meshsdk/core").BlockfrostProvider;
-  builder: import("@meshsdk/core").TxBuilder;
   live: typeof import("../../off-chain/src/liveState.js");
 };
 
 let chainPromise: Promise<Chain> | null = null;
 export function chain(): Promise<Chain> {
   chainPromise ??= (async () => {
-    if (!url) throw new Error("Falta VITE_BLOCKFROST_URL en frontend/.env");
-    const [{ TxBuilder }, protocol, live] = await Promise.all([
-      import("@meshsdk/core"),
-      import("../../off-chain/src/protocol.js"),
-      import("../../off-chain/src/liveState.js"),
-    ]);
-    const provider = protocol.openBlockfrost(url, projectId || undefined);
-    const builder = new TxBuilder({ network: "preprod", provider, submitter: provider });
-    return { provider, builder, live };
+    if (!url) throw new Error("No API");
+    const [protocol, live] = await Promise.all([import("../../off-chain/src/protocol.js"), import("../../off-chain/src/liveState.js")]);
+    const provider = protocol.openBlockfrost(url);
+    return { provider, live };
   })();
   return chainPromise;
 }

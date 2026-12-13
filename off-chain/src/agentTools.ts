@@ -11,7 +11,8 @@ import { TxBuilder, resolvePaymentKeyHash } from "@meshsdk/core";
 import { distributeCapital, loadMandate, planCapital } from "./capital.js";
 import { DEMO_RING } from "./demoData.js";
 import { DEMO_WALLETS } from "./demoWallets.js";
-import { demoWallet, executeSelection, readLiveState, selectOnLive, type PreprodRecord } from "./liveState.js";
+import { demoWallet, executeSelection } from "./executor.js";
+import { readLiveState, selectOnLive, type PreprodRecord } from "./liveState.js";
 import { openBlockfrost } from "./protocol.js";
 import {
   checkCapital,
@@ -75,11 +76,56 @@ function openLive(): Live {
 const plain = (value: unknown) =>
   JSON.parse(JSON.stringify(value, (_, item) => (typeof item === "bigint" ? item.toString() : item)));
 
+/**
+ * With TOPOLOGIES_API_URL set (for example https://<deployment>/api/agent/act),
+ * the tools send their executions to the public demo API instead of signing
+ * here, so there is one place that signs. The API streams NDJSON events.
+ */
+export function demoApiUrl(): string {
+  return (process.env.TOPOLOGIES_API_URL ?? "").trim();
+}
+
+export async function callDemoApi(body: Record<string, unknown>): Promise<{ events: unknown[]; done?: Record<string, unknown> }> {
+  const response = await fetch(demoApiUrl(), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    let detail = text;
+    try {
+      detail = (JSON.parse(text) as { message?: string }).message ?? text;
+    } catch {
+      // Not JSON.
+    }
+    throw new Error("Demo API " + response.status + ": " + detail);
+  }
+  const events = text
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  return { events, done: events.find((event) => event.type === "done") };
+}
+
+const viaApi = (out: { events: unknown[]; done?: Record<string, unknown> }) => {
+  const hashes = ((out.done?.txHashes as string[] | undefined) ?? []);
+  return {
+    submitted: hashes.length > 0,
+    mode: "preprod via demo API",
+    txHashes: hashes,
+    explorer: hashes.map((hash) => "https://preprod.cardanoscan.io/transaction/" + hash),
+    error: out.done?.error,
+    events: out.events,
+  };
+};
+
 export async function distributeCapitalTool(args: Record<string, unknown>): Promise<unknown> {
   const source = companyId(args.source ?? args.company);
   const total = Number(args.total ?? args.amount);
   const split = parseSplit(args.split);
   const execute = args.execute !== false;
+  if (execute && demoApiUrl()) return viaApi(await callDemoApi({ action: "capital", moves: [{ source, total, split }] }));
   if (!liveMode()) {
     const limits = SNAPSHOT_MANDATES.find((item) => item.id === source);
     const checks = checkCapital(limits, total, split);
@@ -139,6 +185,7 @@ export function snapshotSelection(instruction?: string): Selection {
 export async function applyTopologyTool(args: Record<string, unknown>): Promise<unknown> {
   const instruction = typeof args.instruction === "string" ? args.instruction : undefined;
   const execute = args.execute !== false;
+  if (execute && demoApiUrl()) return viaApi(await callDemoApi({ action: "agent", instruction }));
   if (!liveMode()) {
     const selection = snapshotSelection(instruction);
     return { submitted: false, mode: "instantánea sintética (sin conexión a preprod)", ...selection };
