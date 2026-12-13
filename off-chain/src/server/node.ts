@@ -89,7 +89,9 @@ export function actHandler(api: Api) {
       res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "bad_request", message: "invalid JSON" }));
       return;
     }
-    const pre = await api.precheck(body, clientIp(req.headers, req.socket?.remoteAddress ?? "local"));
+    const header = req.headers["x-demo-code"];
+    const code = Array.isArray(header) ? header[0] : header;
+    const pre = await api.precheck(body, clientIp(req.headers, req.socket?.remoteAddress ?? "local"), code);
     if (!pre.ok) {
       const headers: Record<string, string> = { "content-type": "application/json", "cache-control": "no-store" };
       if (pre.body.retryAfterSeconds) headers["retry-after"] = String(pre.body.retryAfterSeconds);

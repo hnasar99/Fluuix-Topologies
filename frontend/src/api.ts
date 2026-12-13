@@ -12,6 +12,7 @@ import type { ActEvent, ActRequest, BusyBody } from "../../off-chain/src/server/
 import { lang, t, type Key } from "./i18n.js";
 import { setPending, startJob, update, type Job } from "./running.js";
 import { applyEvent, ownerText, refShort } from "./utxoview.js";
+import { askCode, ensureCode, forgetCode } from "./access.js";
 
 export type DoneEvent = Extract<ActEvent, { type: "done" }>;
 
@@ -26,6 +27,7 @@ const CODES: Record<string, Key> = {
   signing_disabled: "api.disabled",
   rate_limited: "api.rate",
   daily_cap: "api.daily",
+  ACCESS_CODE_REQUIRED: "api.code",
 };
 
 export class ActError extends Error {
@@ -89,12 +91,16 @@ export function act(request: ActRequest, onEvent: (event: ActEvent) => void, opt
 async function attempt(request: ActRequest, onEvent: (event: ActEvent) => void, job: Job, options?: ActOptions): Promise<DoneEvent> {
   const began = Date.now();
   let tries = 0;
+  let codeTries = 0;
   try {
+    // Signing needs the access code: ask once per tab, before the first on-chain action.
+    let code = await ensureCode();
+    if (!code) throw new ActError("ACCESS_CODE_REQUIRED", lang() === "es" ? "Se requiere código de acceso para ejecutar on-chain." : "Access code required to run on-chain.");
     for (;;) {
       update(job, { status: tries ? "waiting" : "building", startedAt: tries ? job.startedAt : Date.now() });
       let response: Response;
       try {
-        response = await fetch("/api/agent/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request) });
+        response = await fetch("/api/agent/act", { method: "POST", headers: { "content-type": "application/json", "x-demo-code": code ?? "" }, body: JSON.stringify(request) });
       } catch {
         throw new ActError("network", t("api.unreachable", { s: "network" }));
       }
@@ -113,6 +119,14 @@ async function attempt(request: ActRequest, onEvent: (event: ActEvent) => void, 
         const delay = Math.min(DELAYS[Math.min(tries, DELAYS.length - 1)]! * 1000, left);
         tries += 1;
         await sleep(delay);
+        continue;
+      }
+      if (response.status === 401 && codeTries < 2) {
+        // Missing or wrong code: forget it and ask again.
+        codeTries += 1;
+        forgetCode();
+        code = await askCode(true);
+        if (!code) throw new ActError("ACCESS_CODE_REQUIRED", lang() === "es" ? "Se requiere código de acceso para ejecutar on-chain." : "Access code required to run on-chain.");
         continue;
       }
       if (!response.ok || !response.body) {
