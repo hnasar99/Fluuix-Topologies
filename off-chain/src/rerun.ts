@@ -64,6 +64,8 @@ export async function rerunRing(input: {
   parties: Party[];
   legs: RingLeg[];
   due: bigint;
+  /** false registers the ring and leaves it open, for the agent to net. */
+  settle?: boolean;
   onEvent?: (event: RerunEvent) => void;
 }): Promise<{ registrations: string[]; settlement: string }> {
   const problem = checkRing(input.legs, input.deployment.feeCapBps);
@@ -92,6 +94,7 @@ export async function rerunRing(input: {
     registered.push(item);
     input.onEvent?.({ kind: "register", leg, status: "confirmed", txHash: item.txHash });
   }
+  if (input.settle === false) return { registrations: registered.map((item) => item.txHash), settlement: "" };
   const plan = planSettlement(input.legs, input.deployment.feeCapBps);
   input.onEvent?.({ kind: "settle", status: "building", debtor: plan.debtorId });
   const payer: MeshWallet = party(plan.debtorId).wallet;

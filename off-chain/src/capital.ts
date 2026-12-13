@@ -35,6 +35,9 @@ export type CapitalPlan = {
 /** Agent transactions carry a short window. It must end before the expiry. */
 export const CAPITAL_WINDOW_MS = 5 * 60_000;
 
+/** Lovelace the signer brings: fee upper bound plus 2.5 tADA per receipt, with room. */
+const FEE_BUDGET = 9_000_000n;
+
 function plutusDataOf(utxo: UTxO): string | undefined {
   return (utxo.output as { plutusData?: string }).plutusData;
 }
@@ -190,9 +193,16 @@ export async function distributeCapital(input: {
   pure.sort((a, b) => Number(quantityOf(b, "lovelace") - quantityOf(a, "lovelace")));
   const collateralUtxo = pure.find((utxo) => quantityOf(utxo, "lovelace") >= 5_000_000n);
   if (!collateralUtxo) throw new Error("La billetera firmante no tiene un UTxO de colateral (5 tADA o más)");
-  const small = pure.filter((utxo) => utxo !== collateralUtxo && quantityOf(utxo, "lovelace") < 5_000_000n);
-  const fees = small.length >= 3 ? small.slice(0, 3) : pure.filter((utxo) => utxo !== collateralUtxo).slice(-1).concat(small);
-  if (fees.length === 0) throw new Error("La billetera firmante no tiene tADA para el fee");
+  // Small outputs first: whatever is left over becomes change on the mandate.
+  const rest = pure.filter((utxo) => utxo !== collateralUtxo).reverse();
+  const fees: UTxO[] = [];
+  let funded = 0n;
+  for (const utxo of rest) {
+    if (funded >= FEE_BUDGET) break;
+    fees.push(utxo);
+    funded += quantityOf(utxo, "lovelace");
+  }
+  if (funded < FEE_BUDGET) throw new Error("La billetera firmante no tiene tADA suficiente para el fee y las salidas");
   const now = input.now ?? Date.now();
   return submitParts(
     input.builder,
