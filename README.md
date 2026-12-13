@@ -157,13 +157,75 @@ On 13 Dec 2026 the MCP demo opened a mandate for Andes, Sur and Pampeana on the 
 | Register Pampeana → Andes, 70 | [`9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09`](https://preprod.cardanoscan.io/transaction/9d6ec5846c97336653f597845aaaf039865a1d0edb3d0c655da6135f99c75d09) |
 | Settlement | [`3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00`](https://preprod.cardanoscan.io/transaction/3586bd93a9b6ccd2313033275d2e40b43d2584110d92f1673d2f8c510ba21c00) |
 
+## Live demo
+
+**<https://fluuix-topologies.vercel.app>**: Cardano **preprod testnet**, a **mock token** with no value, fictitious companies (**synthetic data**).
+
+What is real:
+
+- **Reads.** Every number in the dashboard is read live from preprod through `GET /api/bf/*`, a read-only proxy to the Blockfrost-compatible endpoint (Demeter). The key lives in a server environment variable; the browser bundle carries no key (the build is checked with `grep`). The proxy serves only the paths the dashboard reads (address UTxOs and transactions, tx details, the netting withdrawals, `blocks/latest`, scripts and datums), only for the demo's own addresses, caches answers for 15 s and rate-limits per IP.
+- **Actions.** *Ask the agent*, *Run it again* and the *Topologies* balancer send real preprod transactions through `POST /api/agent/act`. The server runs the same deterministic selector as the dashboard (no LLM), or the explicit split, or a fresh ring; rechecks each mandate's caps and allowlist off chain (`planCapital`); builds the transactions with Mesh; signs; submits; and streams its progress as NDJSON. `agent_mandate` checks the caps and the allowlist again on chain.
+
+Transactions sent through the public deployment's `/api/agent/act` (13 Dec 2026):
+
+| Action | Tx |
+| --- | --- |
+| Ask the agent, "Distribute 40 from Andes: 50% to Sur, rest to Pampeana" (one Capital tx) | [`4ad8e944…`](https://preprod.cardanoscan.io/transaction/4ad8e9449e338c386713ad2917892ece96fd5859af9927a85572f7693e5032e5) |
+| Run it again: register Andes → Sur 100 | [`fc57239c…`](https://preprod.cardanoscan.io/transaction/fc57239c22ea7f338ce53bae49c0620eaa7ca60ea428652e183d4a7770667434) |
+| Run it again: register Sur → Pampeana 80 | [`9605723e…`](https://preprod.cardanoscan.io/transaction/9605723ee38d59b1952db23660d5533d57b50c056e8b6dd5a40a5d38c9bc9837) |
+| Run it again: register Pampeana → Andes 70 | [`6ceb5422…`](https://preprod.cardanoscan.io/transaction/6ceb5422dfb0e664de5594e9b4da007ad4075674efbdf217033dab6cb02f551e) |
+| Run it again: settlement of the ring in one tx (about 2 min 45 s for the four txs, streamed) | [`0a494a1a…`](https://preprod.cardanoscan.io/transaction/0a494a1a300e93272be9f438150b73ee02a5a4e4ea64009c302f7a01679cf37a) |
+
+Earlier, the same functions bundled for Vercel and served locally against preprod:
+
+| Action | Tx |
+| --- | --- |
+| Capital split: Andes 20 → Sur 50% / Pampeana 50% (fee leftover folded into the mandate output, no datum-less change) | [`aa0ff27f…`](https://preprod.cardanoscan.io/transaction/aa0ff27fefa5ff0538676694a8d15bbf3b92a572144db2cf2e5f0a0a324a74b1) |
+| Run it again, register only: Andes → Sur 100 | [`1ab9d225…`](https://preprod.cardanoscan.io/transaction/1ab9d225a895266c28ff2467eb7a7fbc7e4e1b776496a3aca5418ac170949053) |
+| Run it again, register only: Sur → Pampeana 80 | [`5c9f55c2…`](https://preprod.cardanoscan.io/transaction/5c9f55c2128851430420b71f62c5da11fb0c41646ec3951a0f0222d8e8e52080) |
+| Run it again, register only: Pampeana → Andes 70 | [`558073dd…`](https://preprod.cardanoscan.io/transaction/558073ddef7803b5e9037802fd96fd7cced6eaa20c6f912c0d2408efa47411b6) |
+| Ask the agent, "You choose the topology": netting of the ring | [`1cf412c7…`](https://preprod.cardanoscan.io/transaction/1cf412c7ac9b4e7084bb33b295cf280571b49c3def0aa235619943561884b0fe) |
+| Same request: balancer Sur → Andes 30 (Capital) | [`af062d48…`](https://preprod.cardanoscan.io/transaction/af062d485c5d482270cfac1c894070c4bd5c88924ee101a55c01ddfcf00b0e61) |
+| Same request: balancer Pampeana → Andes 30 (Capital) | [`5c70e8ff…`](https://preprod.cardanoscan.io/transaction/5c70e8ffc0d96c59fedb6c754639077d7cb24c6590d10384717909072acb67b6) |
+| Capital Sur 10 → Andes, sent together with a second request that got `409 busy` | [`b1f5c868…`](https://preprod.cardanoscan.io/transaction/b1f5c86886bceb2dfb85d7bf45c3776ae5870d4968ddcfa63c9fa5e6a3d2d924) |
+
+Guards on the signing endpoint:
+
+- `SIGNING_ENABLED`: kill switch. Anything other than `true` answers `503` and signs nothing; the reads keep working.
+- Per IP: 6 actions per 10 minutes. At most 500 mock per action.
+- One action in flight per instance, plus a mempool check on the demo addresses, answered with `409 busy, retry`.
+- Daily cap: 80 preprod transactions, counted **on chain** from the demo wallets' history since 00:00 UTC, so it holds across instances.
+- Serverless instances share no memory, so the rate limit and the lock hold per instance. The cross-instance lock is the ledger itself: two transactions that spend the same mandate or wallet UTxO cannot both land, and the loser's error is answered as "busy, retry". No external store (KV/Redis) is used.
+
+Limits, stated plainly:
+
+- **The signing keys are the mandate owner keys, and they are the published demo wallets** in [`off-chain/src/demoWallets.ts`](off-chain/src/demoWallets.ts) (preprod, worth nothing). The separate agent keys of the preprod mandates were lost, so the agent-key path is not exercised on preprod; for `Capital` the validator accepts the owner or the agent key, with the same caps and allowlist. Because the keys are public, anyone could sign with them outside this API: what protects the funds is the on-chain mandate (caps of 1,000,000 mock per tx and per period, the allowlist of mandate scripts, expiry), not key secrecy.
+- The preprod mandates expire on **20 Dec 2026 (00:24 UTC)**. After that, `Capital` and agent settlement are refused on chain and the demo's actions will fail; the reads keep working.
+- Each `Capital` tx brings about 9 tADA from the signer's wallet for the fee and the 2.5 tADA receipts; what is left over stays in the source mandate (with its datum, so the owner can withdraw it). The demo wallets hold a few hundred tADA each, which covers the hackathon.
+- The rotating pool is a simulation; no validator exists for it.
+- tADA only pays fees and min-UTxO; debts settle in the mock token. Any Cardano stablecoin can be the metered asset.
+- `Capital` transactions sent before this change left the fee leftover as a change output without a datum at the source mandate; on testnet that tADA stays locked. Since this change the leftover is folded into the continuing mandate output (see below).
+
+Deploy (Vercel, Node functions; not Edge, because Mesh loads WASM):
+
+```sh
+(cd frontend && npm ci) && (cd off-chain && npm ci)
+node scripts/build-vercel.mjs          # .vercel/output: static dashboard + api/bf + api/agent/act
+vercel env add BLOCKFROST_URL production < <file>          # values piped from files, never typed into a log
+vercel env add BLOCKFROST_PROJECT_ID production < <file>
+vercel env add SIGNING_ENABLED production                    # true, or false to switch signing off
+vercel deploy --prebuilt --prod
+```
+
+Optional: `DAILY_TX_CAP` (80), `ACT_PER_IP_PER_10MIN` (6), `MAX_MOCK_PER_ACTION` (500). The MCP tools `distribute_capital` and `apply_topology` send their executions to the same endpoint when `TOPOLOGIES_API_URL` is set, so there is one place that signs.
+
 ## Live dashboard
 
 ```sh
-cp frontend/.env.example frontend/.env   # or write it by hand; never commit it
-# VITE_BLOCKFROST_URL=https://<demeter preprod endpoint>/api/v0
-# VITE_BLOCKFROST_PROJECT_ID=<key, sent as the project_id header>
-just frontend                            # http://localhost:5173
+# The demo API on :3001 (reads through /api/bf, signs on /api/agent/act).
+# The key goes in the server's environment, never in frontend/.env.
+(cd off-chain && BLOCKFROST_URL=... BLOCKFROST_PROJECT_ID=... SIGNING_ENABLED=true npx tsx vercel/dev.ts)
+just frontend                            # http://localhost:5173, vite proxies /api to :3001
 ```
 
 The UI is in English by default, with a Spanish alternative (EN/ES toggle in the header, saved in localStorage, or `?lang=es`). Everything runs on **preprod testnet** with a **mock token** that has no value. The companies are fictitious and their demo keys are published in this repo.
@@ -171,7 +233,7 @@ The UI is in English by default, with a Spanish alternative (EN/ES toggle in the
 | View | What it shows | Live or simulated |
 | --- | --- | --- |
 | Live network | Demo wallet balances (tADA and mock), open obligation NFTs decoded from their inline datums and drawn on the graph, agent mandates with caps, spent-in-period and allowlist, and the settlement / registration / Capital history. Refreshes every 20 s, shows the last read time, and links everything to Cardanoscan. | Live, read from preprod via Blockfrost |
-| Ask the agent | An instruction in English or Spanish ("Distribute 40 from Andes: 50% to Sur, rest to Pampeana", "You choose the topology"). A deterministic parser and topology selector (no LLM) explain the decision, check the mandate caps and allowlist, and can execute with the demo wallets. | Netting and Capital steps are real preprod txs; the pool is simulated |
+| Ask the agent | An instruction in English or Spanish ("Distribute 40 from Andes: 50% to Sur, rest to Pampeana", "You choose the topology"). A deterministic parser and topology selector (no LLM) explain the decision, check the mandate caps and allowlist, and can execute: the server signs through `/api/agent/act`. | Netting and Capital steps are real preprod txs; the pool is simulated |
 | Run it again | Builds a fresh ring among the demo companies, registers each obligation (debtor and creditor sign), and settles it in one tx, or leaves it open for the agent. Timeline with tx links, balances before and after. | Live preprod txs |
 | Topologies | The same book through netting, the balancer and the rotating pool, with before/after tables. The balancer can be executed through `agent_mandate`'s `Capital` redeemer. | Netting and balancer on-chain; pool simulated |
 | Synthetic Radar | The original panels over the 12-company synthetic book. | Synthetic data |
@@ -183,7 +245,7 @@ MCP tools added: `distribute_capital` (one `Capital` tx with one output per dest
 Notes:
 
 - `Capital` txs from the dashboard are signed by each mandate's **owner** key (the published demo wallet), which the validator accepts as well as the agent key. Caps and the allowlist apply either way. A `Capital` attempt to a key address outside the allowlist was refused by the mandate script during evaluation.
-- The validator only allows outputs to the mandate itself or to allowlisted scripts, so the fee change goes back to the source mandate without a datum. On testnet that leftover tADA stays locked there.
+- The validator only allows outputs to the mandate itself or to allowlisted scripts, so the fee change cannot go back to the signer's key address. A plain change output at the mandate would carry no datum, and the validator can never spend it. So `distributeCapital` builds twice: the first pass sizes the fee, the second folds the leftover into the continuing mandate output, which keeps its datum (the owner can withdraw it), and leaves no change output (`foldChange` in `off-chain/src/capital.ts`, tested in `off-chain/src/server/server.test.ts`).
 - Receipts to other mandates carry the destination mandate's datum inline, so they stay spendable under that mandate.
 
 ## Tests

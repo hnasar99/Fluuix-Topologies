@@ -87,12 +87,12 @@ export function nftName(txHash: string, outputIndex: number): string {
  */
 export function openBlockfrost(urlOrKey: string, projectId?: string): BlockfrostProvider {
   const provider = new BlockfrostProvider(urlOrKey);
-  if (projectId && urlOrKey.startsWith("http")) {
+  if (urlOrKey.startsWith("http") || urlOrKey.startsWith("/")) {
     const client = provider as unknown as {
       _axiosInstance: { defaults: { headers: { common: Record<string, string> } } };
       _network: string;
     };
-    client._axiosInstance.defaults.headers.common.project_id = projectId;
+    if (projectId) client._axiosInstance.defaults.headers.common.project_id = projectId;
     client._network = "preprod";
   }
   return provider;

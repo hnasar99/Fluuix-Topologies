@@ -124,10 +124,12 @@ app.querySelector("#settle")!.addEventListener("click", async () => {
   button.disabled = true;
   status.textContent = t("radar.building");
   try {
+    if (!import.meta.env.DEV) {
+      status.textContent = t("radar.publicDemo");
+      return;
+    }
     const response = await fetch("/deployment.json");
-    const remote = Boolean(
-      (import.meta.env.VITE_BLOCKFROST_URL ?? "").trim() || (import.meta.env.VITE_BLOCKFROST_PROJECT_ID ?? "").trim(),
-    );
+    const remote = false;
     const fallback = !response.ok && remote ? await fetch("/preprod.json") : null;
     const body = response.ok ? response : fallback;
     if (!body?.ok) {
@@ -137,8 +139,10 @@ app.querySelector("#settle")!.addEventListener("click", async () => {
       return;
     }
     const record = await body.json();
-    const { settlePrepared } = await import("./settle.js");
-    const txHash = await settlePrepared(record);
+    // Devnet only: the in-browser signer is left out of the production bundle.
+    const devnet = import.meta.env.DEV ? await import("./settle.js") : null;
+    if (!devnet) return;
+    const txHash = await devnet.settlePrepared(record);
     status.textContent = t("radar.settled", { h: txHash.slice(0, 16) });
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);

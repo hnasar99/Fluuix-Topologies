@@ -34,5 +34,7 @@ export default defineConfig({
   server: {
     port: 5173,
     fs: { allow: [".."] },
+    // The demo API (off-chain/vercel/dev.ts) in development; Vercel serves /api in production.
+    proxy: { "/api": process.env.DEMO_API ?? "http://localhost:3001" },
   },
 });
