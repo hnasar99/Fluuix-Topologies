@@ -74,6 +74,30 @@ describe("parseInstruction", () => {
     expect(parseInstruction("elegí vos la topología", companies).kind).toBe("auto");
   });
 
+  it("reads English instructions", () => {
+    expect(parseInstruction("Distribute 40 from Andes: 50% to Sur, rest to Pampeana", companies, "en")).toEqual({
+      kind: "split",
+      source: "andes",
+      total: 40,
+      split: [
+        { to: "sur", pct: 50 },
+        { to: "pampeana", pct: 50 },
+      ],
+    });
+    expect(parseInstruction("send 90 from Sur equally between Andes and Pampeana", companies, "en")).toMatchObject({
+      kind: "split",
+      split: [
+        { to: "andes", pct: 50 },
+        { to: "pampeana", pct: 50 },
+      ],
+    });
+    expect(parseInstruction("move 10 from Pampeana to Andes", companies, "en")).toMatchObject({ split: [{ to: "andes", pct: 100 }] });
+    expect(parseInstruction("You choose the topology", companies, "en").kind).toBe("auto");
+    expect(parseInstruction("Net what is open", companies, "en").kind).toBe("netting");
+    expect(parseInstruction("Rebalance the mandates", companies, "en").kind).toBe("balancer");
+    expect(parseInstruction("Simulate the rotating pool", companies, "en").kind).toBe("pool");
+  });
+
   it("explains what it does not understand", () => {
     expect(parseInstruction("Distribuí 40 de Mendoza: 50% a Sur", companies)).toMatchObject({ kind: "unknown" });
     expect(parseInstruction("hola", companies).kind).toBe("unknown");
@@ -87,12 +111,12 @@ describe("capital checks", () => {
 
   it("refuses over the per-transaction cap", () => {
     const checks = checkCapital(mandates[0], 600, [{ to: "sur", pct: 100 }]);
-    expect(checks.find((c) => c.label === "Tope por transacción")?.ok).toBe(false);
+    expect(checks.find((c) => c.id === "perTx")?.ok).toBe(false);
   });
 
   it("refuses a destination outside allowed_scripts", () => {
     const checks = checkCapital(mandates[0], 40, [{ to: "litoral", pct: 100 }]);
-    expect(checks.find((c) => c.label === "Destinos en allowed_scripts")?.ok).toBe(false);
+    expect(checks.find((c) => c.id === "allowlist")?.ok).toBe(false);
   });
 
   it("splits whole units and gives the remainder to the last leg", () => {
@@ -176,6 +200,13 @@ describe("selectTopology", () => {
     const selection = selectTopology({ ...base, book: [], instruction: "Distribuí 600 de Andes a Sur" });
     expect(selection.steps[0]?.blocked).toContain("Tope por transacción");
     expect(selection.steps[0]?.moved).toBe(0);
+  });
+
+  it("explains its choice in English", () => {
+    const selection = selectTopology({ ...base, book: ring, lang: "en" });
+    expect(selection.narrative[0]).toContain("Found the ring Andes→Sur→Pampeana→Andes: applying netting");
+    const checks = checkCapital(mandates[0], 600, [{ to: "sur", pct: 100 }], (id) => id, "en");
+    expect(checks.find((c) => c.id === "perTx")?.label).toBe("Per-transaction cap");
   });
 
   it("keeps the pool as a simulation", () => {

@@ -1,10 +1,12 @@
 // Small DOM and formatting helpers shared by the views.
 
+import { locale, t } from "./i18n.js";
+
 export const EXPLORER = "https://preprod.cardanoscan.io";
 
-export const money = new Intl.NumberFormat("es-AR");
+export const money = { format: (value: number | bigint) => new Intl.NumberFormat(locale()).format(value) };
 export const ada = (lovelace: bigint | number) =>
-  new Intl.NumberFormat("es-AR", { maximumFractionDigits: 2 }).format(Number(lovelace) / 1_000_000);
+  new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 }).format(Number(lovelace) / 1_000_000);
 
 export const short = (value: string, head = 8, tail = 6) =>
   value.length > head + tail + 1 ? `${value.slice(0, head)}…${value.slice(-tail)}` : value;
@@ -17,7 +19,7 @@ export const txUrl = (hash: string) => `${EXPLORER}/transaction/${hash}`;
 export const addrUrl = (address: string) => `${EXPLORER}/address/${address}`;
 export const policyUrl = (policy: string) => `${EXPLORER}/tokenPolicy/${policy}`;
 
-export const ext = (href: string, label: string, title = "Ver en Cardanoscan") =>
+export const ext = (href: string, label: string, title = t("link.explorer")) =>
   `<a class="x" href="${href}" target="_blank" rel="noopener" title="${esc(title)}">${label}</a>`;
 
 export const txLink = (hash: string, label?: string) => ext(txUrl(hash), `<code>${label ?? short(hash)}</code>`);
@@ -34,14 +36,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: st
 export const badge = (text: string, kind: "chain" | "sim" | "warn" | "ok" | "muted" = "muted") =>
   `<span class="badge ${kind}">${esc(text)}</span>`;
 
-export const ON_CHAIN = badge("on-chain · preprod", "chain");
-export const SIMULATED = badge("simulación — diseño, no on-chain", "sim");
+export const ON_CHAIN = () => badge(t("badge.onchain"), "chain");
+export const SIMULATED = () => badge(t("badge.sim"), "sim");
 
 export const time = (ms: number) =>
-  new Date(ms).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
+  new Date(ms).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
 
 export const dateTime = (ms: number) =>
-  new Date(ms).toLocaleString("es-AR", {
+  new Date(ms).toLocaleString(locale(), {
     day: "2-digit",
     month: "short",
     hour: "2-digit",
@@ -76,7 +78,7 @@ export function compareTable(
       </tr>`;
     })
     .join("");
-  return `<table class="compare"><thead><tr><th>Empresa</th><th class="num">Antes</th><th></th><th class="num">Después</th><th class="num">Δ ${esc(unit)}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="compare"><thead><tr><th>${t("cmp.company")}</th><th class="num">${t("cmp.before")}</th><th></th><th class="num">${t("cmp.after")}</th><th class="num">${t("cmp.delta", { unit: esc(unit) })}</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 export function errorText(error: unknown): string {

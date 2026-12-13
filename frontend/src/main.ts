@@ -1,55 +1,79 @@
 import "./style.css";
 
 import { renderAgent } from "./agent.js";
+import { lang, setLang, t, type Key } from "./i18n.js";
 import { renderLive } from "./live.js";
-import { connected, onLive, startPolling } from "./net.js";
+import { connected, lastState, onLive, startPolling } from "./net.js";
 import { renderRadar } from "./radar.js";
 import { renderRerun } from "./rerun.js";
 import { renderTopologies } from "./topoview.js";
 import { badge, time } from "./ui.js";
 
-const VIEWS = [
-  { id: "vivo", label: "Red en vivo", render: renderLive },
-  { id: "agente", label: "Pedile al agente", render: renderAgent },
-  { id: "rerun", label: "Re-correr el ejercicio", render: renderRerun },
-  { id: "topologias", label: "Topologías", render: renderTopologies },
-  { id: "radar", label: "Radar sintético", render: renderRadar },
-] as const;
+const VIEWS: { id: string; label: Key; render: (root: HTMLElement) => void }[] = [
+  { id: "vivo", label: "tab.live", render: renderLive },
+  { id: "agente", label: "tab.agent", render: renderAgent },
+  { id: "rerun", label: "tab.rerun", render: renderRerun },
+  { id: "topologias", label: "tab.topologies", render: renderTopologies },
+  { id: "radar", label: "tab.radar", render: renderRadar },
+];
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("missing #app");
 
-app.innerHTML = `
+// ?lang=es or ?lang=en sets the language too (handy for links and screenshots).
+const asked = new URLSearchParams(location.search).get("lang");
+if (asked === "es" || asked === "en") setLang(asked);
+document.documentElement.lang = lang();
+
+function stampText(): string {
+  const state = lastState();
+  if (state) return t("status.last", { time: time(state.at) });
+  return connected ? t("status.reading") : t("status.offline");
+}
+
+function shell(): void {
+  document.title = `Fluuix Topologies — ${t("app.title")}`;
+  app!.innerHTML = `
   <header class="banner">
     <div class="brand">
       <div class="eyebrow">Fluuix Topologies</div>
-      <h1>Radar de red</h1>
+      <h1>${t("app.title")}</h1>
     </div>
     <div class="status">
-      ${badge("preprod · testnet · token mock", "chain")}
-      ${badge("billeteras demo publicadas · datos de prueba", "muted")}
-      <span id="last-read" class="last-read">${connected ? "leyendo preprod…" : "sin conexión a preprod"}</span>
+      ${badge(t("badge.network"), "chain")}
+      ${badge(t("badge.demo"), "muted")}
+      <span id="last-read" class="last-read">${stampText()}</span>
+      <div class="lang" role="group" aria-label="Language">
+        <button type="button" data-lang="en" class="${lang() === "en" ? "on" : ""}">EN</button>
+        <button type="button" data-lang="es" class="${lang() === "es" ? "on" : ""}">ES</button>
+      </div>
     </div>
   </header>
-  <nav class="tabs" role="tablist">${VIEWS.map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${view.label}</a>`).join("")}</nav>
+  <nav class="tabs" role="tablist">${VIEWS.map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${t(view.label)}</a>`).join("")}</nav>
   <main id="view"></main>
-  <footer class="foot">Testnet preprod. El token mock no tiene valor. Las empresas son ficticias y las claves demo están publicadas en el repo. Los agentes proponen, el contrato garantiza.</footer>
-`;
-
-const viewRoot = app.querySelector<HTMLElement>("#view")!;
+  <footer class="foot">${t("foot")}</footer>`;
+  app!.querySelectorAll<HTMLButtonElement>(".lang button").forEach((button) =>
+    button.addEventListener("click", () => {
+      setLang(button.dataset.lang === "es" ? "es" : "en");
+      shell();
+      route();
+    }),
+  );
+}
 
 function route(): void {
   const id = location.hash.replace("#", "") || "vivo";
-  const view = VIEWS.find((item) => item.id === id) ?? VIEWS[0];
+  const view = VIEWS.find((item) => item.id === id) ?? VIEWS[0]!;
   app!.querySelectorAll<HTMLAnchorElement>(".tabs a").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view.id));
-  view.render(viewRoot);
+  view.render(app!.querySelector<HTMLElement>("#view")!);
   window.scrollTo({ top: 0 });
 }
 
+shell();
 window.addEventListener("hashchange", route);
 route();
-onLive((state) => {
+onLive(() => {
   const stamp = document.querySelector("#last-read");
-  if (stamp) stamp.textContent = `última lectura ${time(state.at)} ART · cada 20 s`;
+  if (stamp) stamp.textContent = stampText();
 });
 startPolling(20_000);

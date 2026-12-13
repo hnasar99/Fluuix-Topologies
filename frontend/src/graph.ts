@@ -1,3 +1,4 @@
+import { locale, t } from "./i18n.js";
 // Debt graph: companies on a circle, one curved arrow per obligation, the
 // amount on the arrow. Edges of a highlighted cycle are drawn in amber.
 
@@ -68,7 +69,7 @@ export function drawGraph(nodes: GraphNode[], edges: GraphEdge[], options: { wid
     group.append(path);
     const lx = 0.25 * sx + 0.5 * mx + 0.25 * ex;
     const ly = 0.25 * sy + 0.5 * my + 0.25 * ey;
-    const text = edge.label ?? new Intl.NumberFormat("es-AR").format(edge.amount);
+    const text = edge.label ?? new Intl.NumberFormat(locale()).format(edge.amount);
     const pill = node("rect", { x: lx - (text.length * 3.6 + 8), y: ly - 10, width: text.length * 7.2 + 16, height: 20, rx: 10, class: "pill" });
     const label = node("text", { x: lx, y: ly + 4, "text-anchor": "middle", class: "edge-label" });
     label.textContent = text;
@@ -76,7 +77,7 @@ export function drawGraph(nodes: GraphNode[], edges: GraphEdge[], options: { wid
     if (edge.href) {
       const link = node("a", { href: edge.href, target: "_blank", rel: "noopener" });
       const title = node("title", {});
-      title.textContent = "Ver la obligación en Cardanoscan";
+      title.textContent = t("graph.view");
       link.append(title, group);
       svg.append(link);
     } else {

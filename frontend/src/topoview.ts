@@ -1,4 +1,4 @@
-// Topologías: apply netting, then a balancer, then a rotating pool to one debt
+// Topologies: apply netting, then a balancer, then a rotating pool to one debt
 // book and compare balances after each step. Netting and the balancer have a
 // contract on preprod (netting withdraw-0, agent_mandate Capital); the pool is
 // a simulation of spec/anillo.md.
@@ -17,6 +17,7 @@ import {
   type TopologyStep,
 } from "../../off-chain/src/topologies.js";
 import { drawGraph } from "./graph.js";
+import { t } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh, type PreprodFile } from "./net.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, SIMULATED, txLink, txUrl } from "./ui.js";
 
@@ -37,17 +38,17 @@ export function renderTopologies(root: HTMLElement): void {
   const card = el(
     "section",
     "card topo",
-    `<div class="card-head"><h2>Topologías</h2><span class="muted">mismo libro, una topología después de otra</span></div>
+    `<div class="card-head"><h2>${t("topo.title")}</h2><span class="muted">${t("topo.sub")}</span></div>
      <div class="controls">
-       <label>Libro <select id="source">
-         <option value="live">Obligaciones abiertas y mandatos en vivo (preprod)</option>
-         <option value="ring" selected>Anillo demo 100 / 80 / 70 sobre los mandatos en vivo</option>
-         <option value="synthetic">Libro sintético del Radar (12 empresas)</option>
+       <label>${t("topo.book")} <select id="source">
+         <option value="live">${t("topo.src.live")}</option>
+         <option value="ring" selected>${t("topo.src.ring")}</option>
+         <option value="synthetic">${t("topo.src.synthetic")}</option>
        </select></label>
-       <label>Aporte del pool <input id="contribution" type="number" min="1" value="10" /></label>
-       <label>Ronda <input id="round" type="number" min="1" value="1" /></label>
+       <label>${t("topo.contribution")} <input id="contribution" type="number" min="1" value="10" /></label>
+       <label>${t("topo.round")} <input id="round" type="number" min="1" value="1" /></label>
      </div>
-     <div id="topo-out"><p class="muted">Calculando…</p></div>`,
+     <div id="topo-out"><p class="muted">${t("topo.computing")}</p></div>`,
   );
   root.append(card);
   const out = card.querySelector<HTMLElement>("#topo-out")!;
@@ -77,7 +78,7 @@ async function setupFor(source: Source): Promise<Setup> {
       feeCapBps: 20,
     };
   }
-  if (!connected) throw new Error("Sin conexión a preprod: elegí el libro sintético o completá frontend/.env.");
+  if (!connected) throw new Error(t("topo.offline"));
   const [{ live }, record, state] = await Promise.all([chain(), preprodRecord(), refresh()]);
   const { limitsOf } = await import("../../off-chain/src/capital.js");
   const names = new Map(state.companies.map((c) => [c.id, c.short]));
@@ -98,7 +99,7 @@ async function setupFor(source: Source): Promise<Setup> {
 }
 
 async function compute(card: HTMLElement, out: HTMLElement): Promise<void> {
-  out.innerHTML = '<p class="muted">Calculando…</p>';
+  out.innerHTML = `<p class="muted">${t("topo.computing")}</p>`;
   const source = (card.querySelector("#source") as HTMLSelectElement).value as Source;
   const contribution = Math.max(1, Math.floor(Number((card.querySelector("#contribution") as HTMLInputElement).value)));
   const round = Math.max(1, Math.floor(Number((card.querySelector("#round") as HTMLInputElement).value)));
@@ -123,10 +124,10 @@ async function compute(card: HTMLElement, out: HTMLElement): Promise<void> {
     "div",
     "flow",
     [
-      ["Libro", `${money.format(gross)} bruto`, `${setup.book.length} obligaciones`],
-      ["1 · Netting", `mueve ${money.format(netting.moved)}`, gross ? `evita ${money.format(netting.avoided)} (${((netting.avoided / gross) * 100).toFixed(1)}%)` : "sin deudas"],
-      ["2 · Balancer", `mueve ${money.format(balancerMoved)}`, `${plans.length} tx de Capital`],
-      ["3 · Pool", `bote ${money.format(pool.pot)}`, `cobra ${nameOf(pool.receiver)}`],
+      [t("topo.f.book"), t("topo.f.gross", { n: money.format(gross) }), t("topo.f.count", { n: setup.book.length })],
+      [t("topo.f.netting"), t("topo.f.moves", { n: money.format(netting.moved) }), gross ? t("topo.f.avoids", { n: money.format(netting.avoided), pct: ((netting.avoided / gross) * 100).toFixed(1) }) : t("topo.f.noDebts")],
+      [t("topo.f.balancer"), t("topo.f.moves", { n: money.format(balancerMoved) }), t("topo.f.txs", { n: plans.length })],
+      [t("topo.f.pool"), t("topo.f.pot", { n: money.format(pool.pot) }), t("topo.f.gets", { who: nameOf(pool.receiver) })],
     ]
       .map(([title, big, small]) => `<div class="flow-step"><span>${title}</span><strong>${big}</strong><em>${small}</em></div>`)
       .join('<i class="flow-arrow">→</i>'),
@@ -137,14 +138,14 @@ async function compute(card: HTMLElement, out: HTMLElement): Promise<void> {
     el(
       "div",
       "moved",
-      `<h4>Liquidez que cambia de manos</h4>${[
-        ["Sin topología (pagar todo bruto)", gross, "gross"],
-        ["Netting", netting.moved, "net"],
-        ["Balancer", balancerMoved, "bal"],
-        ["Pool (una ronda)", pool.transfers.reduce((s, t) => s + t.amount, 0), "pool"],
+      `<h4>${t("topo.moved")}</h4>${[
+        [t("topo.m.gross"), gross, "gross"],
+        [t("topo.m.netting"), netting.moved, "net"],
+        [t("topo.m.balancer"), balancerMoved, "bal"],
+        [t("topo.m.pool"), pool.transfers.reduce((acc, item) => acc + item.amount, 0), "pool"],
       ]
         .map(([label, value, cls]) => `<div class="mrow"><span>${label}</span><i class="${cls}" style="width:${Math.min(100, (Number(value) / maxBar) * 100)}%"></i><b>${money.format(Number(value))}</b></div>`)
-        .join("")}<p class="muted small">Mismos números que calcula el motor (off-chain/src/topologies.ts). Balancer y pool miden saldos de tesorería, no deudas.</p>`,
+        .join("")}<p class="muted small">${t("topo.m.note")}</p>`,
     ),
   );
 
@@ -152,13 +153,13 @@ async function compute(card: HTMLElement, out: HTMLElement): Promise<void> {
   const nettingCard = el(
     "div",
     "step",
-    `<div class="step-head"><span class="step-n">1</span><strong>Netting multilateral</strong> ${ON_CHAIN}</div>
-     <p>Cancela los anillos de deuda: cada empresa paga o cobra solo su posición neta. En preprod lo hace el script de neteo (withdraw-0) y quema los NFT de obligación.${
+    `<div class="step-head"><span class="step-n">1</span><strong>${t("topo.n.title")}</strong> ${ON_CHAIN()}</div>
+     <p>${t("topo.n.body")}${
        record
-         ? ` Liquidaciones reales: ${txLink(record.settleTx, "primer anillo")}${record.agentSettleTx ? ` · ${txLink(record.agentSettleTx, "anillo de agentes")}` : ""}.`
+         ? t("topo.n.real", { first: txLink(record.settleTx, t("topo.n.first")), agents: record.agentSettleTx ? txLink(record.agentSettleTx, t("topo.n.agents")) : "" })
          : ""
      }</p>
-     <div class="two"><div class="graph-small" id="topo-graph"></div><div>${compareTable(setup.wallets, netting.after, nameOf)}<p class="muted small">Saldos de ${setup.live ? "las billeteras demo (mock)" : "caja sintética"}. Fee tope ${setup.feeCapBps / 100}% sobre lo que se mueve.</p></div></div>`,
+     <div class="two"><div class="graph-small" id="topo-graph"></div><div>${compareTable(setup.wallets, netting.after, nameOf)}<p class="muted small">${t("topo.n.note", { what: t(setup.live ? "topo.n.wallets" : "topo.n.cash"), pct: setup.feeCapBps / 100 })}</p></div></div>`,
   );
   nettingCard
     .querySelector("#topo-graph")!
@@ -175,20 +176,16 @@ async function compute(card: HTMLElement, out: HTMLElement): Promise<void> {
   const balancerCard = el(
     "div",
     "step",
-    `<div class="step-head"><span class="step-n">2</span><strong>Balancer</strong> ${setup.live ? ON_CHAIN + " " + badge("Capital de agent_mandate", "muted") : SIMULATED}</div>
-     <p>Lleva cada tesorería hacia el promedio: quien tiene superávit le pasa a quien tiene déficit. ${
-       setup.live
-         ? "En vivo se hace con el redeemer <code>Capital</code> de cada mandato, dentro de sus topes y solo hacia mandatos de su lista."
-         : "En el libro sintético es solo un cálculo: estas empresas no tienen mandato."
-     }</p>
-     <ul class="plain">${plans.length ? plans.map((plan) => `<li>${esc(nameOf(plan.source))} reparte ${money.format(plan.total)}: ${plan.transfers.map((t) => `${money.format(t.amount)} a ${esc(nameOf(t.to))}`).join(", ")}</li>`).join("") : "<li>Las tesorerías ya están parejas: no hay nada que mover.</li>"}</ul>
+    `<div class="step-head"><span class="step-n">2</span><strong>${t("topo.b.title")}</strong> ${setup.live ? ON_CHAIN() + " " + badge(t("topo.b.badge"), "muted") : SIMULATED()}</div>
+     <p>${t("topo.b.body")}${setup.live ? t("topo.b.live") : t("topo.b.synthetic")}</p>
+     <ul class="plain">${plans.length ? plans.map((plan) => `<li>${t("topo.b.plan", { who: esc(nameOf(plan.source)), n: money.format(plan.total), legs: plan.transfers.map((leg) => t("legs.to", { n: money.format(leg.amount), who: esc(nameOf(leg.to)) })).join(", ") })}</li>`).join("") : `<li>${t("topo.b.even")}</li>`}</ul>
      ${compareTable(treasuryStart, balanced, nameOf)}
      <div class="actions" id="bal-actions"></div>`,
   );
   out.append(balancerCard);
   if (setup.live && plans.length) {
     const actions = balancerCard.querySelector<HTMLElement>("#bal-actions")!;
-    actions.innerHTML = '<button type="button" id="bal-run">Ejecutar el balancer en preprod</button><span class="muted small">Una tx de Capital por empresa con superávit, firmada con su billetera demo.</span>';
+    actions.innerHTML = `<button type="button" id="bal-run">${t("topo.b.run")}</button><span class="muted small">${t("topo.b.runNote")}</span>`;
     actions.querySelector("#bal-run")!.addEventListener("click", () => void runBalancer(plans, treasuryStart, balanced, actions, nameOf));
   }
 
@@ -197,8 +194,8 @@ async function compute(card: HTMLElement, out: HTMLElement): Promise<void> {
     el(
       "div",
       "step",
-      `<div class="step-head"><span class="step-n">3</span><strong>Pool rotativo (tanda)</strong> ${SIMULATED}</div>
-       <p>Cada empresa aporta ${money.format(contribution)} y el bote de ${money.format(pool.pot)} va a ${esc(nameOf(pool.receiver))} en la ronda ${round}. Es el diseño de <code>spec/anillo.md</code>: no hay validador ni transacción.</p>
+      `<div class="step-head"><span class="step-n">3</span><strong>${t("topo.p.title")}</strong> ${SIMULATED()}</div>
+       <p>${t("topo.p.body", { c: money.format(contribution), pot: money.format(pool.pot), who: esc(nameOf(pool.receiver)), round })}</p>
        ${compareTable(balanced, pool.after, nameOf)}`,
     ),
   );
@@ -213,7 +210,7 @@ async function runBalancer(
 ): Promise<void> {
   const button = actions.querySelector<HTMLButtonElement>("#bal-run")!;
   button.disabled = true;
-  const status = el("div", "muted small", "Armando las tx de Capital…");
+  const status = el("div", "muted small", t("topo.b.building"));
   actions.append(status);
   try {
     const [{ live, provider, builder }, record, state] = await Promise.all([chain(), preprodRecord(), refresh()]);
@@ -235,7 +232,7 @@ async function runBalancer(
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const fresh = await refresh();
     const now = live.mandateBalances(fresh);
-    status.innerHTML = `${failed ? `<p class="neg">${esc(failed.error ?? "")}</p>` : ""}${hashes.map((hash) => txLink(hash, hash)).join("<br>")}<h4>Mandatos en preprod, antes y después</h4>${compareTable(before, now, nameOf)}`;
+    status.innerHTML = `${failed ? `<p class="neg">${esc(failed.error ?? "")}</p>` : ""}${hashes.map((hash) => txLink(hash, hash)).join("<br>")}<h4>${t("topo.b.after")}</h4>${compareTable(before, now, nameOf)}`;
   } catch (error) {
     status.className = "neg";
     status.textContent = errorText(error);

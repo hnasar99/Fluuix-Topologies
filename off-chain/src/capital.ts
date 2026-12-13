@@ -88,15 +88,16 @@ export function planCapital(input: {
   split: SplitLeg[];
   now: number;
   nameOf?: (id: string) => string;
+  lang?: "es" | "en";
 }): CapitalPlan {
   const limits = limitsOf(input.source, input.all, input.now);
-  const checks = checkCapital(limits, Number(input.total), input.split, input.nameOf);
+  const checks = checkCapital(limits, Number(input.total), input.split, input.nameOf, input.lang);
   const legs = splitAmounts(Number(input.total), input.split).map((leg) => {
     const target = input.all.find((item) => item.id === leg.to);
     return { to: leg.to, address: target?.address ?? "", amount: BigInt(leg.amount) };
   });
   if (legs.some((leg) => !leg.address)) {
-    checks.push({ label: "Destino conocido", ok: false, detail: "Un destino no tiene mandato." });
+    checks.push({ id: "known", label: "Destino conocido", ok: false, detail: "Un destino no tiene mandato." });
   }
   const period = periodAfter(input.source.terms, BigInt(input.now), input.total);
   return {

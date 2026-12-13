@@ -1,10 +1,11 @@
-// Re-correr el ejercicio: a fresh ring among the demo companies, registered on
-// preprod (debtor and creditor sign each obligation) and settled in one tx.
+// Run it again: a fresh ring among the demo companies, registered on preprod
+// (debtor and creditor sign each obligation) and settled in one tx.
 
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import type { RerunEvent } from "../../off-chain/src/rerun.js";
 import { DEMO_WALLETS } from "../../off-chain/src/demoWallets.js";
 import { netDebtors } from "../../off-chain/src/topologies.js";
+import { t } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh } from "./net.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, txLink } from "./ui.js";
 
@@ -24,17 +25,17 @@ export function renderRerun(root: HTMLElement): void {
   const card = el(
     "section",
     "card rerun",
-    `<div class="card-head"><h2>Re-correr el ejercicio</h2>${ON_CHAIN}</div>
-     <p class="lead">Arma un anillo nuevo entre las empresas demo, registra cada obligación en preprod con las dos firmas (deudor y acreedor), espera la confirmación y liquida todo en una sola transacción de neteo. Las billeteras son de prueba y están publicadas en el repo; no hay CIP-30.</p>
+    `<div class="card-head"><h2>${t("rerun.title")}</h2>${ON_CHAIN()}</div>
+     <p class="lead">${t("rerun.lead")}</p>
      <form id="ring" class="ring">
        ${DEFAULT.map(
          (leg, index) => `<div class="leg"><span class="step-n">${index + 1}</span>
-           <select name="debtor${index}">${options(leg.debtor)}</select><span class="arrow">debe a</span>
+           <select name="debtor${index}">${options(leg.debtor)}</select><span class="arrow">${t("rerun.owes")}</span>
            <select name="creditor${index}">${options(leg.creditor)}</select>
            <input name="amount${index}" type="number" min="1" step="1" value="${leg.amount}" /><span class="muted">mock</span></div>`,
        ).join("")}
        <p id="ring-check" class="small"></p>
-       <div class="actions"><button type="submit" data-settle="1">Registrar y liquidar</button><button type="submit" class="ghost" data-settle="0">Solo registrar (que lo netee el agente)</button></div>
+       <div class="actions"><button type="submit" data-settle="1">${t("rerun.both")}</button><button type="submit" class="ghost" data-settle="0">${t("rerun.only")}</button></div>
      </form>
      <div id="timeline"></div>`,
   );
@@ -50,13 +51,12 @@ export function renderRerun(root: HTMLElement): void {
   const validate = () => {
     const ring = legs();
     let problem = "";
-    if (ring.some((leg) => leg.debtor === leg.creditor)) problem = "Una empresa no se puede deber a sí misma.";
-    else if (ring.some((leg) => !(leg.amount > 0))) problem = "Los importes tienen que ser enteros positivos.";
-    else if (netDebtors(ring).length !== 1) problem = "El lote tiene que dejar un solo deudor neto (por ejemplo 100 / 80 / 70).";
+    if (ring.some((leg) => leg.debtor === leg.creditor)) problem = t("rerun.self");
+    else if (ring.some((leg) => !(leg.amount > 0))) problem = t("rerun.amounts");
+    else if (netDebtors(ring).length !== 1) problem = t("rerun.oneDebtor");
     const gross = ring.reduce((sum, leg) => sum + leg.amount, 0);
-    const debtor = netDebtors(ring)[0];
     check.className = problem ? "small neg" : "small muted";
-    check.textContent = problem || `Bruto ${money.format(gross)}. Deudor neto: ${nameOf(debtor ?? "")}. Solo se mueve su posición neta.`;
+    check.textContent = problem || t("rerun.summary", { gross: money.format(gross), debtor: nameOf(netDebtors(ring)[0] ?? "") });
     return problem ? null : ring;
   };
   form.addEventListener("input", validate);
@@ -70,27 +70,33 @@ export function renderRerun(root: HTMLElement): void {
     const ring = validate();
     if (!ring) return;
     if (!connected) {
-      check.textContent = "Sin conexión a preprod: completá frontend/.env.";
+      check.textContent = t("agent.offline");
       return;
     }
     void run(ring, settle, form, card.querySelector<HTMLElement>("#timeline")!);
   });
 }
 
-type Row = { label: string; status: string; hash?: string };
+type Status = "waiting" | "busy" | "done" | "failed";
+type Row = { label: string; status: Status; text: string; hash?: string };
 
 async function run(ring: { debtor: string; creditor: string; amount: number }[], settle: boolean, form: HTMLFormElement, box: HTMLElement) {
   const buttons = form.querySelectorAll<HTMLButtonElement>("button");
   buttons.forEach((button) => (button.disabled = true));
+  const waiting = (label: string): Row => ({ label, status: "waiting", text: t("rerun.waiting") });
   const rows: Row[] = [
-    { label: "Leer saldos antes", status: "…" },
-    ...ring.map((leg) => ({ label: `Alta ${nameOf(leg.debtor)} → ${nameOf(leg.creditor)} · ${leg.amount}`, status: "en espera" })),
-    ...(settle ? [{ label: "Liquidación del anillo (withdraw-0 de neteo)", status: "en espera" }] : []),
-    { label: "Leer saldos después", status: "en espera" },
+    { label: t("rerun.readBefore"), status: "busy", text: "…" },
+    ...ring.map((leg) => waiting(t("rerun.reg", { d: nameOf(leg.debtor), c: nameOf(leg.creditor), n: leg.amount }))),
+    ...(settle ? [waiting(t("rerun.settle"))] : []),
+    waiting(t("rerun.readAfter")),
   ];
+  const set = (row: Row, status: Status, text: string) => {
+    row.status = status;
+    row.text = text;
+  };
   const paint = (extra = "") => {
-    box.innerHTML = `<h3>Línea de tiempo</h3><ol class="timeline">${rows
-      .map((row) => `<li class="${row.status === "confirmada" || row.status === "listo" ? "done" : row.status.startsWith("firmando") || row.status === "…" ? "busy" : row.status === "falló" ? "bad" : ""}"><span>${esc(row.label)}</span><span>${row.hash ? txLink(row.hash) + " " : ""}${badge(row.status, row.status === "confirmada" || row.status === "listo" ? "ok" : row.status === "falló" ? "warn" : "muted")}</span></li>`)
+    box.innerHTML = `<h3>${t("rerun.timeline")}</h3><ol class="timeline">${rows
+      .map((row) => `<li class="${row.status}"><span>${esc(row.label)}</span><span>${row.hash ? txLink(row.hash) + " " : ""}${badge(row.text, row.status === "done" ? "ok" : row.status === "failed" ? "warn" : "muted")}</span></li>`)
       .join("")}</ol>${extra}`;
   };
   paint();
@@ -98,7 +104,7 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
     const [{ provider, builder, live }, record] = await Promise.all([chain(), preprodRecord()]);
     const { rerunRing } = await import("../../off-chain/src/rerun.js");
     const before = await refresh();
-    rows[0]!.status = "listo";
+    set(rows[0]!, "done", t("rerun.ready"));
     paint();
     const parties = [];
     for (const id of new Set(ring.flatMap((leg) => [leg.debtor, leg.creditor]))) {
@@ -109,15 +115,19 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
     const onEvent = (event: RerunEvent) => {
       if (event.kind === "register") {
         const row = rows[1 + registered]!;
-        row.status = event.status === "building" ? "firmando (deudor + acreedor)…" : "confirmada";
-        if (event.txHash) {
+        if (event.status === "building") set(row, "busy", t("rerun.signBoth"));
+        else {
+          set(row, "done", t("agent.confirmed"));
           row.hash = event.txHash;
           registered += 1;
         }
       } else {
         const row = rows[1 + ring.length]!;
-        row.status = event.status === "building" ? `firmando (${nameOf(event.debtor ?? "")}, deudor neto)…` : "confirmada";
-        if (event.txHash) row.hash = event.txHash;
+        if (event.status === "building") set(row, "busy", t("rerun.signDebtor", { who: nameOf(event.debtor ?? "") }));
+        else {
+          set(row, "done", t("agent.confirmed"));
+          row.hash = event.txHash;
+        }
       }
       paint();
     };
@@ -132,15 +142,15 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
       settle,
       onEvent,
     });
-    rows[rows.length - 1]!.status = "…";
+    set(rows[rows.length - 1]!, "busy", "…");
     paint();
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const after = await refresh();
-    rows[rows.length - 1]!.status = "listo";
-    paint(balances(before, after) + (settle ? "" : '<p class="small">El anillo quedó abierto. Pasá a <a href="#agente">Pedile al agente</a> y pedile que elija la topología: lo va a netear.</p>'));
+    set(rows[rows.length - 1]!, "done", t("rerun.ready"));
+    paint(balances(before, after) + (settle ? "" : `<p class="small">${t("rerun.leftOpen")}</p>`));
   } catch (error) {
-    const row = rows.find((item) => item.status !== "confirmada" && item.status !== "listo");
-    if (row) row.status = "falló";
+    const row = rows.find((item) => item.status !== "done");
+    if (row) set(row, "failed", t("agent.failed"));
     paint(`<p class="neg">${esc(errorText(error))}</p>`);
   } finally {
     buttons.forEach((button) => (button.disabled = false));
@@ -150,5 +160,5 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
 function balances(before: LiveState, after: LiveState): string {
   const mock = (state: LiveState) => Object.fromEntries(state.companies.map((c) => [c.id, Number(c.mock)]));
   const tada = (state: LiveState) => Object.fromEntries(state.companies.map((c) => [c.id, Math.round(Number(c.lovelace) / 10_000) / 100]));
-  return `<div class="two"><div><h4>Token mock</h4>${compareTable(mock(before), mock(after), nameOf)}</div><div><h4>tADA (fees y depósitos de UTxO)</h4>${compareTable(tada(before), tada(after), nameOf, "tADA")}</div></div><p class="muted small">El tADA solo paga fees y el depósito mínimo de cada UTxO. Las deudas se liquidan en el token mock.</p>`;
+  return `<div class="two"><div><h4>mock</h4>${compareTable(mock(before), mock(after), nameOf)}</div><div><h4>${t("rerun.tada")}</h4>${compareTable(tada(before), tada(after), nameOf, "tADA")}</div></div><p class="muted small">${t("rerun.tadaNote")}</p>`;
 }

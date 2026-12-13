@@ -141,7 +141,7 @@ export function mandateBalances(state: LiveState): Balances {
   );
 }
 
-export function selectOnLive(state: LiveState, record: PreprodRecord, instruction?: string): Selection {
+export function selectOnLive(state: LiveState, record: PreprodRecord, instruction?: string, lang: "es" | "en" = "es"): Selection {
   const mandates = state.companies
     .filter((item) => item.mandate)
     .map((item) => limitsOf(item.mandate!, record.mandates, Date.now()));
@@ -153,6 +153,7 @@ export function selectOnLive(state: LiveState, record: PreprodRecord, instructio
     feeCapBps: record.deployment.feeCapBps,
     instruction,
     companies: state.companies.map((item) => ({ id: item.id, name: item.name })),
+    lang,
   });
 }
 

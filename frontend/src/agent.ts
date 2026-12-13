@@ -1,24 +1,17 @@
-// Pedile al agente: a Spanish instruction, a deterministic parser and topology
-// selector, the mandate checks, and the transactions it sends on preprod.
+// Ask the agent: an instruction in English or Spanish, a deterministic parser
+// and topology selector, the mandate checks, and the transactions it sends.
 
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import { checkCapital, type Selection, type TopologyStep } from "../../off-chain/src/topologies.js";
+import { lang, t, type Key } from "./i18n.js";
 import { chain, connected, preprodRecord, refresh } from "./net.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, SIMULATED, txLink } from "./ui.js";
 
-const EXAMPLES = [
-  "Elegí vos la topología",
-  "Distribuí 40 de Andes: 50% a Sur y el resto a Pampeana",
-  "Neteá lo que esté abierto",
-  "Balanceá los mandatos",
-  "Simulá el pool rotativo",
-];
-
-const KIND_LABEL: Record<TopologyStep["kind"], string> = {
-  netting: "Netting",
-  balancer: "Balancer (Capital)",
-  split: "Reparto (Capital)",
-  pool: "Pool rotativo",
+const KIND_LABEL: Record<TopologyStep["kind"], Key> = {
+  netting: "agent.kind.netting",
+  balancer: "agent.kind.balancer",
+  split: "agent.kind.split",
+  pool: "agent.kind.pool",
 };
 
 export function renderAgent(root: HTMLElement): void {
@@ -26,10 +19,10 @@ export function renderAgent(root: HTMLElement): void {
   const card = el(
     "section",
     "card agent",
-    `<div class="card-head"><h2>Pedile al agente</h2>${badge("parser determinístico · sin LLM", "muted")}</div>
-     <p class="lead">El agente lee la red en vivo y decide: si hay un anillo cerrado lo netea, si quedan superávit y déficit rebalancea con <code>Capital</code> del mandato, y si le pedís un reparto lo hace. Los agentes proponen, el contrato garantiza.</p>
-     <form id="ask" class="ask"><input id="instruction" autocomplete="off" placeholder="Ej.: Distribuí 40 de Andes: 50% a Sur y el resto a Pampeana" /><button type="submit">Planificar</button></form>
-     <div class="chips">${EXAMPLES.map((text) => `<button type="button" class="chip">${esc(text)}</button>`).join("")}</div>
+    `<div class="card-head"><h2>${t("agent.title")}</h2>${badge(t("agent.badge"), "muted")}</div>
+     <p class="lead">${t("agent.lead")}</p>
+     <form id="ask" class="ask"><input id="instruction" autocomplete="off" placeholder="${esc(t("agent.placeholder"))}" /><button type="submit">${t("agent.plan")}</button></form>
+     <div class="chips">${t("agent.examples").split("|").map((text) => `<button type="button" class="chip">${esc(text)}</button>`).join("")}</div>
      <div id="plan"></div>`,
   );
   root.append(card);
@@ -45,37 +38,37 @@ export function renderAgent(root: HTMLElement): void {
     event.preventDefault();
     void plan(input.value, planBox);
   });
-  if (!connected) planBox.innerHTML = '<p class="neg">Sin conexión a preprod: completá frontend/.env.</p>';
+  if (!connected) planBox.innerHTML = `<p class="neg">${t("agent.offline")}</p>`;
 }
 
 async function plan(instruction: string, box: HTMLElement): Promise<void> {
-  box.innerHTML = '<p class="muted">Leyendo la red en preprod…</p>';
+  box.innerHTML = `<p class="muted">${t("live.reading")}</p>`;
   try {
     const [{ live }, record, state] = await Promise.all([chain(), preprodRecord(), refresh()]);
     const { limitsOf } = await import("../../off-chain/src/capital.js");
-    const selection = live.selectOnLive(state, record, instruction);
+    const selection = live.selectOnLive(state, record, instruction, lang());
     const nameOf = (id: string) => state.companies.find((item) => item.id === id)?.short ?? id;
     const limits = state.companies.filter((c) => c.mandate).map((c) => limitsOf(c.mandate!, record.mandates, Date.now()));
     box.innerHTML = "";
-    box.append(el("div", "decision", `<h3>Decisión</h3><ol>${selection.narrative.map((line) => `<li>${esc(line)}</li>`).join("")}</ol>`));
+    box.append(el("div", "decision", `<h3>${t("agent.decision")}</h3><ol>${selection.narrative.map((line) => `<li>${esc(line)}</li>`).join("")}</ol>`));
     selection.steps.forEach((step, index) => {
       const checks = (step.capital ?? []).flatMap((move) =>
-        checkCapital(limits.find((item) => item.id === move.source), move.total, move.split, nameOf),
+        checkCapital(limits.find((item) => item.id === move.source), move.total, move.split, nameOf, lang()),
       );
-      const stepBox = el(
-        "div",
-        "step",
-        `<div class="step-head"><span class="step-n">${index + 1}</span><strong>${KIND_LABEL[step.kind]}</strong> ${step.onChain ? ON_CHAIN : SIMULATED}${step.blocked ? " " + badge("bloqueado por el mandato", "warn") : ""}<span class="tx" id="tx-${index}"></span></div>
-         <p>${esc(step.reason)}</p>
-         ${checks.length ? `<ul class="checks">${checks.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><b>${c.ok ? "✓" : "✗"} ${esc(c.label)}</b> ${esc(c.detail)}</li>`).join("")}</ul>` : ""}
-         <p class="muted small">Plan del motor · ${step.ledger === "wallets" ? "saldos de las billeteras demo" : "saldos de los mandatos"} · mueve ${money.format(step.moved)}${step.avoided ? ` · evita mover ${money.format(step.avoided)}` : ""}</p>
-         ${compareTable(step.before, step.after, nameOf)}`,
+      box.append(
+        el(
+          "div",
+          "step",
+          `<div class="step-head"><span class="step-n">${index + 1}</span><strong>${t(KIND_LABEL[step.kind])}</strong> ${step.onChain ? ON_CHAIN() : SIMULATED()}${step.blocked ? " " + badge(t("agent.blocked"), "warn") : ""}<span class="tx" id="tx-${index}"></span></div>
+           <p>${esc(step.reason)}</p>
+           ${checks.length ? `<ul class="checks">${checks.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><b>${c.ok ? "✓" : "✗"} ${esc(c.label)}</b> ${esc(c.detail)}</li>`).join("")}</ul>` : ""}
+           <p class="muted small">${t("agent.engine", { ledger: t(step.ledger === "wallets" ? "agent.ledger.wallets" : "agent.ledger.mandates"), moved: money.format(step.moved) })}${step.avoided ? t("agent.avoids", { n: money.format(step.avoided) }) : ""}</p>
+           ${compareTable(step.before, step.after, nameOf)}`,
+        ),
       );
-      box.append(stepBox);
     });
-    const runnable = selection.steps.some((step) => step.onChain && !step.blocked);
-    if (runnable) {
-      const actions = el("div", "actions", `<button id="run" type="button">Ejecutar en preprod</button><span class="muted small">Firma con las billeteras demo publicadas (testnet, token mock).</span>`);
+    if (selection.steps.some((step) => step.onChain && !step.blocked)) {
+      const actions = el("div", "actions", `<button id="run" type="button">${t("agent.run")}</button><span class="muted small">${t("agent.runNote")}</span>`);
       box.append(actions);
       actions.querySelector("#run")!.addEventListener("click", () => void execute(selection, state, box, actions));
     }
@@ -94,7 +87,7 @@ function snapshot(state: LiveState) {
 async function execute(selection: Selection, state: LiveState, box: HTMLElement, actions: HTMLElement): Promise<void> {
   const button = actions.querySelector<HTMLButtonElement>("#run")!;
   button.disabled = true;
-  const status = el("p", "muted", "Armando y firmando…");
+  const status = el("p", "muted", t("agent.signing"));
   actions.append(status);
   const nameOf = (id: string) => state.companies.find((item) => item.id === id)?.short ?? id;
   try {
@@ -109,28 +102,29 @@ async function execute(selection: Selection, state: LiveState, box: HTMLElement,
       onEvent: (event) => {
         const slot = box.querySelector(`#tx-${event.index}`);
         if (!slot) return;
-        if (event.status === "building") slot.innerHTML = badge("firmando y enviando…", "muted");
-        if (event.status === "confirmed" && event.txHash) slot.innerHTML = `${badge("confirmada", "ok")} ${txLink(event.txHash)}`;
-        if (event.status === "failed") slot.innerHTML = badge("falló", "warn");
-        if (event.status === "skipped") slot.innerHTML = badge(event.note ?? "omitido", "muted");
+        if (event.status === "building") slot.innerHTML = badge(t("agent.sending"), "muted");
+        if (event.status === "confirmed" && event.txHash) slot.innerHTML = `${badge(t("agent.confirmed"), "ok")} ${txLink(event.txHash)}`;
+        if (event.status === "failed") slot.innerHTML = badge(t("agent.failed"), "warn");
+        if (event.status === "skipped") slot.innerHTML = badge(t(event.note === "Simulación" ? "agent.skipped.sim" : "agent.skipped.blocked"), "muted");
       },
     });
     const failed = results.find((item) => item.error);
-    status.textContent = "Releyendo saldos en preprod…";
+    status.textContent = t("agent.rereading");
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const after = snapshot(await refresh());
     const hashes = results.flatMap((item) => item.txHashes);
-    const result = el(
-      "div",
-      "result",
-      `<h3>Resultado en preprod</h3>
-       ${failed ? `<p class="neg">${esc(failed.error ?? "")}</p>` : ""}
-       <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash)).join("<br>") : "No se envió ninguna transacción."}</p>
-       <div class="two"><div><h4>Billeteras demo (mock)</h4>${compareTable(before.wallets, after.wallets, nameOf)}</div>
-       <div><h4>Mandatos (mock en el script)</h4>${compareTable(before.mandates, after.mandates, nameOf)}</div></div>`,
+    box.append(
+      el(
+        "div",
+        "result",
+        `<h3>${t("agent.result")}</h3>
+         ${failed ? `<p class="neg">${esc(failed.error ?? "")}</p>` : ""}
+         <p>${hashes.length ? hashes.map((hash) => txLink(hash, hash)).join("<br>") : t("agent.noTx")}</p>
+         <div class="two"><div><h4>${t("agent.walletsMock")}</h4>${compareTable(before.wallets, after.wallets, nameOf)}</div>
+         <div><h4>${t("agent.mandatesMock")}</h4>${compareTable(before.mandates, after.mandates, nameOf)}</div></div>`,
+      ),
     );
-    box.append(result);
-    status.textContent = failed ? "Terminó con un error." : "Listo. Todo verificable en Cardanoscan.";
+    status.textContent = failed ? t("agent.doneErr") : t("agent.done");
   } catch (error) {
     status.className = "neg";
     status.textContent = errorText(error);

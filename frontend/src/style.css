@@ -127,7 +127,10 @@ button:disabled { opacity: 0.5; cursor: wait; }
 .timeline li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 10px; border-left: 2px solid var(--line); margin-left: 6px; flex-wrap: wrap; }
 .timeline li.done { border-left-color: var(--positive); }
 .timeline li.busy { border-left-color: var(--amber); }
-.timeline li.bad { border-left-color: var(--negative); }
+.timeline li.bad, .timeline li.failed { border-left-color: var(--negative); }
+.lang { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.lang button { background: transparent; color: var(--muted); padding: 4px 10px; border-radius: 0; font: 600 11px var(--mono); }
+.lang button.on { background: var(--amber); color: #1a1408; }
 
 .controls { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .controls label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-family: var(--mono); }
@@ -183,3 +186,8 @@ button:disabled { opacity: 0.5; cursor: wait; }
   .compare .bars { min-width: 60px; }
   .flow-arrow { display: none; }
 }
+
+/* keep wide tables inside their cards */
+.card { min-width: 0; }
+#mandates, #obl-list, #history, #companies { overflow-x: auto; }
+.data .badge { white-space: normal; }

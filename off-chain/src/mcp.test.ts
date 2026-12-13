@@ -61,7 +61,7 @@ describe("topologies MCP", () => {
   it("distribute_capital refuses a split over the per-transaction cap", async () => {
     const { body } = await call("distribute_capital", { source: "andes", total: 2_000_000, split: [{ to: "sur", pct: 100 }] });
     expect(body.ok).toBe(false);
-    expect(body.checks.find((c: { label: string }) => c.label === "Tope por transacción").ok).toBe(false);
+    expect(body.checks.find((c: { id: string }) => c.id === "perTx").ok).toBe(false);
   });
 
   it("distribute_capital refuses a destination outside the allowlist", async () => {
