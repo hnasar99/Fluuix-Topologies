@@ -332,3 +332,36 @@ test fails_when_the_burn_redeemer_mints() fail {
   }
   obligation.mint(settings_policy, settings_name, Burn, obligation_policy, tx)
 }
+
+// Preprod attacks A1 and A10 (SECURITY.md), as unit tests.
+
+test fails_to_mint_without_the_debtor() fail {
+  obligation.mint(
+    settings_policy,
+    settings_name,
+    Mint { out_ix: 0, seed: ref(7) },
+    obligation_policy,
+    mint_tx(mock_asset, [hash_b], True),
+  )
+}
+
+test fails_to_mint_a_name_not_derived_from_the_seed() fail {
+  // Both parties sign and the seed is spent, but the NFT carries another
+  // obligation's name (for example one that was already burned).
+  let reused = nft_name(ref(3))
+  let tx = mint_tx(mock_asset, [hash_a, hash_b], True)
+  expect [output] = tx.outputs
+  obligation.mint(
+    settings_policy,
+    settings_name,
+    Mint { out_ix: 0, seed: ref(7) },
+    obligation_policy,
+    Transaction {
+      ..tx,
+      outputs: [
+        Output { ..output, value: with_token(obligation_policy, reused, 1) },
+      ],
+      mint: from_asset(obligation_policy, reused, 1),
+    },
+  )
+}

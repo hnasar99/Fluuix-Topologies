@@ -57,5 +57,11 @@ agent-demo: _install
 agent-demo-preprod: _install
     npx tsx ../agents/demo-agent/src/main.ts --preprod
 
+# Adversarial proof on preprod: each attack is submitted to the node and must be
+# rejected by a script. Fresh synthetic wallets per run, kept in .attack-runs/.
+attack-preprod: _install
+    @npm run --silent bundle-blueprint
+    npx tsx attacks/preprod.ts
+
 clean:
     @rm -rf node_modules dist

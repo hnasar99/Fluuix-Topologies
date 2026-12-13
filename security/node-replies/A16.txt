@@ -1,0 +1,83 @@
+{"contents":{"contents":{"contents":{"era":"ShelleyBasedEraConway","error":["ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure "
+The PlutusV3 script failed:
+Base64-encoded script bytes:
+"<script bytes elided>"
+The script hash is:ScriptHash "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad"
+The plutus evaluation error is: CekError An error has occurred:
+The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'.
+Caused by: error
+The protocol version is: Version 11
+ScriptInfo: SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B "\\\\173\\\\233]\\\\215\\\\156o\\\\144\\\\SUB\\\\195\\\\141?%\\\\251
+\\\\209i\\\\135\\\\197\\\\202\\\\234\\\\166\\\\249\\\\248\\\\222\\\\r>\\\\213\\\\185",B "\\\\128\\\\214f\\\\198\\\\247\\\\152\\\\204\\\\245D\\\\251\\\\143\\\\175\\\\186\\\\206ij\\\\233:\\\\209\\\\&8g>w\\\\192>Z\\\\253A",Constr 1 [],I 50,I 80,I 0,I 0,I 40,List [B "\\\\254\\\\205\\\\159\\\\NAK\\\\229\\\\t\\\\159\\\\&1*4l\\\\129\\\\NULQ\\\\DELwL\\\\246\\\\174\\\\159*q\\\\198\\\\&2\\\\167\\\\221P\\\\217"],I 1797143360371,Constr 0 [],Constr 0 [B "\\\\176\\\\203\\\\252\\\\151\\\\155\\\\&11\\\\133L\\\\ENQX\\\\228\\\\231|\\\\168T\\\\143\\\\155\\\\EM\\\\226\\\\230\\\\128\\\\STXB\\\\234\\\\210\\\\&7\\\\184",B "MOCK"]]}))
+TxInfo:
+  TxId: 1c3807b47d2a9b937d2e05eb5dfe5405c469df45e18d5a5d84d920515c47f50f
+  Inputs: [ 0932c00ba462d1621f2e89412297307da3b924e16c00e051341c78a56bf63eee!6 -> - Value {getValue = Map {unMap = [(,Map {unMap = [(0x,25000000)]})]}} addressed to
+                                                                                    PubKeyCredential: 39c1a73f787fd8ce13cfa6af42d66a94692300cfb58e0136e04a6f9a (StakingHash PubKeyCredential: c4d47b196b4e4516c220a6c1cbf0081063753ca52f19da35cd539e71)
+                                                                                    with datum
+                                                                                    no datum
+                                                                                    with referenceScript
+
+          , f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f!0 -> - Value {getValue = Map {unMap = [(,Map {unMap = [(0x,10000000)]}),(0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad,Map {unMap = [(0x6d616e64617465,1)]}),(b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8,Map {unMap = [(0x4d4f434b,160)]})]}} addressed to
+                                                                                    ScriptCredential: 0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad (no staking credential)
+                                                                                    with datum
+                                                                                    inline datum :  <reld15xvkBrDjT8l+wrRaYfFyuqm+fjeDT7VuQ==,
+                                                                                    gNZmxveYzPVE+4+vus5pauk60ThnPnfAPlr9QQ==,
+                                                                                    <>,
+                                                                                    50,
+                                                                                    80,
+                                                                                    0,
+                                                                                    0,
+                                                                                    40,
+                                                                                    [/s2fFeUJnzEqNGyBAFF/d0z2rp8qccYyp91Q2Q==],
+                                                                                    1797143360371,
+                                                                                    <>,
+                                                                                    <sMv8l5sxMYVMBVjk53yoVI+bGeLmgAJC6tI3uA==,
+                                                                                    TU9DSw==>>
+                                                                                    with referenceScript
+                                                                                     ]
+  Reference inputs: []
+  Outputs: [ - Value {getValue = Map {unMap = [(,Map {unMap = [(0x,10000000)]}),(0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad,Map {unMap = [(0x6d616e64617465,1)]}),(b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8,Map {unMap = [(0x4d4f434b,150)]})]}} addressed to
+               ScriptCredential: 0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad (no staking credential)
+               with datum
+               inline datum :  <reld15xvkBrDjT8l+wrRaYfFyuqm+fjeDT7VuQ==,
+               gNZmxveYzPVE+4+vus5pauk60ThnPnfAPlr9QQ==,
+               <>,
+               50,
+               80,
+               0,
+               0,
+               50,
+               [/s2fFeUJnzEqNGyBAFF/d0z2rp8qccYyp91Q2Q==],
+               1797143360371,
+               <>,
+               <sMv8l5sxMYVMBVjk53yoVI+bGeLmgAJC6tI3uA==, TU9DSw==>>
+               with referenceScript
+
+           , - Value {getValue = Map {unMap = [(,Map {unMap = [(0x,2000000)]}),(b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8,Map {unMap = [(0x4d4f434b,10)]})]}} addressed to
+               ScriptCredential: fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9 (no staking credential)
+               with datum
+               no datum
+               with referenceScript
+
+           , - Value {getValue = Map {unMap = [(,Map {unMap = [(0x,21176207)]})]}} addressed to
+               ScriptCredential: 0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad (no staking credential)
+               with datum
+               no datum
+               with referenceScript
+                ]
+  Fee: 1823793
+  Value minted: UnsafeMintValue {unMintValue = Map {unMap = []}}
+  TxCerts: []
+  Wdrl: []
+  Valid range: [ POSIXTime 1797132641000 , POSIXTime 1797133359000 )
+  Signatories: [39c1a73f787fd8ce13cfa6af42d66a94692300cfb58e0136e04a6f9a]
+  Redeemers: [ ( Spending (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0})
+             , <> ) ]
+  Datums: []
+  Votes: []
+  Proposal Procedures: []
+  Current Treasury Amount: 
+  Treasury Donation: 
+Redeemer:
+  <>
+" "<script bytes elided>" :| [])))))"],"kind":"ShelleyTxValidationError"},"tag":"TxValidationErrorInCardanoMode"},"tag":"TxCmdTxSubmitValidationError"},"tag":"TxSubmitFail"}

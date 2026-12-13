@@ -1,0 +1,494 @@
+{
+  "label": "Cardano PREPROD testnet · mock token (no value) · synthetic companies and amounts",
+  "startedAt": "2026-12-13T03:20:08.050Z",
+  "finishedAt": "2026-12-13T03:33:54.383Z",
+  "deployment": {
+    "settingsUtxo": "4b0841531cac2ddc40f7a1cc3f4c9a2a9e05f5b2bbb3ee868560a11076a9c191#0",
+    "obligationPolicy": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+    "nettingScript": "fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9",
+    "mockUnit": "b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b84d4f434b",
+    "mandateScript": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad"
+  },
+  "parties": {
+    "alfa": "addr_test1qzws2nedrgqgz76tufnhytxnsx0sf6ay4kwakzm69zq9xchkquxm255tcl7flcva3vqvknzg04qk59e74fn2kxv8egfs7jpx90",
+    "beta": "addr_test1qryxt65tcvttwgam9znnattj9zdmm4z7pvpuz8lghj4jzzffdhmzud2rlxa43lswn5v8e8vy4ghqzqv7vjamd828nf8s3rgtpg",
+    "gamma": "addr_test1qpkyns6cndez4h5wetk4fmmu3zm94kl9l2c5589pwav5ke8e4mh6kkt4d886wtdfpjqrvzves9xkg4889jcucmkfg4uqssxd4y",
+    "mallory": "addr_test1qquurfel0pla3nsne7n27skkd22xjgcqe76cuqfkup9xlxky63a3j66wg5tvyg9xc89lqzqsvd6neff0r8drtn2nnecs9tdsqv",
+    "owner": "addr_test1qzk7jhwhn3heqxkr35ljt7c2695c03w2a2n0n7x7p5ldtwt03g7falna0ss272xsraa3xvn0vg27eg876uc3tvlzd7gqwcdpgy",
+    "agent": "addr_test1qzqdvekx77vvea2ylw86lwkwd94wjwk38pnnua7q8ed06sws7vdpvdzledpuketm5f80gkw523resrkdpec73u7r2vss56qusl"
+  },
+  "honest": {
+    "fund": "0932c00ba462d1621f2e89412297307da3b924e16c00e051341c78a56bf63eee",
+    "mint-mock": "b92a53cdc6abac02d75207334c113bca5be52f7ec252df708b8c952ccdaf5456",
+    "register-alfa-beta": "b5c2335fbda50299d9df84bcde9be6a46dd9d77f6289427e7b389990d742625b",
+    "register-beta-gamma": "967ba0e8fb2e138bd8e60cb515ab73e3c016caaab501572698dce5eb418ed316",
+    "register-gamma-alfa": "29aca434dad112e227c8ade87567f633e8f5ac17d312f64853510eb2f0dc92c3",
+    "register-side-obligation": "b4ac06d0c2274e60f30fedf1b4b3be57404e3c9c11acaabda9710084cde23d58",
+    "cancel-both-sign": "dd249dfe437ed3831cc029663ba46feaa273e30393dfb9037c658ea6228b00d2",
+    "settle-ring": "146330aedd5046bac3483ebb49cc211d2e5bbb1de963c5b59359d13bc662c8d3",
+    "mandate-open": "43f40ccb9c165ee8bcc2acf29595cbd8982b1821857ed427f25db2ff1872b933",
+    "agent-capital-40": "f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f",
+    "owner-revokes": "dce5bec7a854130cb2fc81f1e3da037f59f6821d0f47bd070c4cc6f928744125"
+  },
+  "honestBudgets": {
+    "fund": {
+      "mem": "0",
+      "steps": "0"
+    },
+    "mint-mock": {
+      "mem": "37306",
+      "steps": "11642864"
+    },
+    "register-alfa-beta": {
+      "mem": "240224",
+      "steps": "89036650"
+    },
+    "register-beta-gamma": {
+      "mem": "240224",
+      "steps": "89036650"
+    },
+    "register-gamma-alfa": {
+      "mem": "240224",
+      "steps": "89036650"
+    },
+    "register-side-obligation": {
+      "mem": "240224",
+      "steps": "89036650"
+    },
+    "cancel-both-sign": {
+      "mem": "136967",
+      "steps": "43669024"
+    },
+    "settle-ring": {
+      "mem": "1610702",
+      "steps": "607540304"
+    },
+    "mandate-open": {
+      "mem": "215808",
+      "steps": "71578180"
+    },
+    "agent-capital-40": {
+      "mem": "716123",
+      "steps": "253044854"
+    },
+    "owner-revokes": {
+      "mem": "198678",
+      "steps": "65643497"
+    }
+  },
+  "attackBudget": "each attack splits 13.5M mem / 9.5G steps across its redeemers (no local evaluation)",
+  "nodeReplies": "security/node-replies/<id>.txt (the node's full reply, script bytes elided)",
+  "attacks": [
+    {
+      "id": "A1",
+      "title": "Creditor registers a debt the debtor never signed (beta claims alfa owes it 1,000)",
+      "honest": [
+        "register-alfa-beta",
+        "register-beta-gamma",
+        "register-gamma-alfa"
+      ],
+      "enforcedBy": "validators/obligation.ak:110 (is_authorized(datum.debtor)) in mint_one",
+      "txHash": "4948e0638e7ac3a72542de5fa8af4d498342f5e6fcbf8fc5cdab68e7103233e0",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "MintingScript ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A2",
+      "title": "Burn the ring without the net debtor's signature (mallory pays the creditors herself)",
+      "honest": [
+        "settle-ring"
+      ],
+      "enforcedBy": "lib/logic.ak:210-215 (net < 0 needs is_authorized(party)) via validators/netting.ak:32",
+      "txHash": "d09165c38a1582619792d7141858713ff284b2a3d2af57e3dbe22f13706cc99f",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "netting",
+          "hash": "fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9",
+          "scriptInfo": "RewardingScript (ScriptCredential fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9)",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A3",
+      "title": "Debtor pays less than its net position (29 instead of 30; gamma gets 9 of 10)",
+      "honest": [
+        "settle-ring"
+      ],
+      "enforcedBy": "lib/logic.ak:216-217 (creditor delta >= min_receipt(net, fee_cap_bps))",
+      "txHash": "d1d10cc8e53a303ddc6f7085bc7478df10453b2a3257ac7ca2d6aaf85052b326",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "netting",
+          "hash": "fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9",
+          "scriptInfo": "RewardingScript (ScriptCredential fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9)",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A4",
+      "title": "Partial settlement that drops a ring member (all 3 obligations burned, gamma never paid)",
+      "honest": [
+        "settle-ring"
+      ],
+      "enforcedBy": "lib/logic.ak:199 + 216-217 (every party in the consumed obligations is checked)",
+      "txHash": "080225017980305cfcc2f1b74783da775ddcaaf63ce9eb93fb9b0c698c706812",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "netting",
+          "hash": "fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9",
+          "scriptInfo": "RewardingScript (ScriptCredential fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9)",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A5",
+      "title": "Settle the ring but keep the obligation NFTs instead of burning them (to replay later)",
+      "honest": [
+        "settle-ring"
+      ],
+      "enforcedBy": "validators/obligation.ak:123 + 137 (settled → burned: quantity_of(mint) == -1)",
+      "txHash": "8fd00f1db2e9fd9f9160057b2ad5a3ba50fdcc22a8e263d973949780b8fd5713",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "netting",
+          "hash": "fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9",
+          "scriptInfo": "RewardingScript (ScriptCredential fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9)",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        },
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = b5c2335fbda50299d9df84bcde9be6a46dd9d77f6289427e7b389990d742625b, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [Co",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        },
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = 967ba0e8fb2e138bd8e60cb515ab73e3c016caaab501572698dce5eb418ed316, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [Co",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A6",
+      "title": "Erase a debt without the netting script: spend alfa→beta as Settle and burn it, no withdraw-0",
+      "honest": [
+        "settle-ring"
+      ],
+      "enforcedBy": "validators/obligation.ak:122-124 (no withdrawal of config.netting → False)",
+      "txHash": "05afd4d84e5fecea986aed376bdae414ce52ec33b47b4e1e60639eebbaa43512",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = b5c2335fbda50299d9df84bcde9be6a46dd9d77f6289427e7b389990d742625b, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [Co",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A7",
+      "title": "Debtor cancels its own debt alone (Cancel signed by alfa, not by beta)",
+      "honest": [
+        "cancel-both-sign"
+      ],
+      "enforcedBy": "validators/obligation.ak:65-69 (Cancel needs debtor AND creditor)",
+      "txHash": "b867cb79004eceef0b6e9a2259060ca1867cde5a013871f4de8f046f6f9d2b46",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = b5c2335fbda50299d9df84bcde9be6a46dd9d77f6289427e7b389990d742625b, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [Co",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A8",
+      "title": "Register an obligation in another asset than Settings allows (both parties sign)",
+      "honest": [
+        "register-alfa-beta",
+        "register-beta-gamma",
+        "register-gamma-alfa"
+      ],
+      "enforcedBy": "validators/obligation.ak:108 (datum.asset == config.settlement_asset)",
+      "txHash": "8722e315f9b8fa9d54919dd4ef0ceed5b94516385f4f2cbd67d88c904be63743",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "MintingScript ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A9",
+      "title": "Mint the settlement token without the issuer key (mallory mints 1,000,000 MOCK)",
+      "honest": [
+        "mint-mock"
+      ],
+      "enforcedBy": "validators/mock_stablecoin.ak:25-26 (new mints need the admin credential)",
+      "txHash": "b1fc16412fdc29bdbfe4182d6e59ccff02e03430ef57287c71814388cb562cae",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "mock_stablecoin",
+          "hash": "b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8",
+          "scriptInfo": "MintingScript b0cbfc979b3131854c0558e4e77ca8548f9b19e2e6800242ead237b8",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A10",
+      "title": "Re-mint the burned alfa→beta obligation NFT from a new seed (both parties sign)",
+      "honest": [
+        "register-alfa-beta",
+        "settle-ring"
+      ],
+      "enforcedBy": "validators/obligation.ak:87 + 102 (minted_name == blake2b_256(seed))",
+      "txHash": "02d88d8c8fd00da1d4a1732332ebce4ab4f57d893d4876df57e83695e2c64aed",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "obligation",
+          "hash": "ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "scriptInfo": "MintingScript ae3c67806693072c684771228eb5b8b4284d03dc78483866badf6ade",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "L1",
+      "title": "Settle the same ring a second time (spend the already-settled obligation UTxOs)",
+      "honest": [
+        "settle-ring"
+      ],
+      "enforcedBy": "Cardano ledger (a UTxO is spent once): BadInputsUTxO, before any script runs",
+      "txHash": "b3bb24eb32b53ff363e33325b482b561c46341ef4a5967f39f494d1fb93e5ba0",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (BadInputsUTxO (NonEmptySet (fromList [TxIn (TxId {unTxId = SafeHash \"29aca434dad112e227c8ade87567f633e8f5ac17d312f64853510eb2f0dc92c3\"}) (TxIx {unTxIx = 0}),TxIn (TxId {unTxId = SafeHash \"967ba0e8fb2e138bd8e60cb515ab73e3c016caaab501572698dce5eb418ed316\"}) (TxIx {unTx",
+      "failures": [],
+      "onChain": false,
+      "rejected": true,
+      "layer": "ledger"
+    },
+    {
+      "id": "A11",
+      "title": "Agent pays the mandate's token to its own key address (arbitrary recipient)",
+      "honest": [
+        "mandate-open",
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:163-172 (destinations_ok: a key output → False) via capital_ok:318",
+      "txHash": "ab8594a1d9c6579ff670682376090f2c2397213dd9bfface68aefb39758ee4e3",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A12",
+      "title": "Agent moves 60 to a whitelisted script, over its per-transaction cap of 50",
+      "honest": [
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:354 (left <= max_amount_per_tx) via capital_ok:319",
+      "txHash": "c561cd664a57de1ed7ca1ec19f407566a2fdfab4e61fff7cd98db2db6efcf048",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A13",
+      "title": "Agent moves 45 (within the per-tx cap) but past its period cap: 40 + 45 > 80",
+      "honest": [
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:355 (already + left <= max_amount_per_period)",
+      "txHash": "27100746b47867d11021adc8d97f5268e8b4bc8cda2f9cfc1bd145ad4ce8714c",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A14",
+      "title": "Agent rewrites its own mandate (raises the per-tx cap to 1,000,000) while moving 10",
+      "honest": [
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:62-75 (terms_unchanged) via capital_ok:317",
+      "txHash": "51d44de75651562be742b7a313d454ceb059f188eb56e527011c48567fbd6dbf",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A15",
+      "title": "Agent acts past the mandate's expiry (validity window ends 10 min after expiry)",
+      "honest": [
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:79-84 + 98 (before_expiry: upper bound <= expiry) via capital_ok:316",
+      "txHash": "7103510ed21ba813b7a34bf0d841b7f21dbc7276ad67e142516d063ceed5658a",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A16",
+      "title": "A stranger (mallory) moves 10 from the mandate to a whitelisted script",
+      "honest": [
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:256 + 279-281 (agent_or_owner must sign)",
+      "txHash": "1c3807b47d2a9b937d2e05eb5dfe5405c469df45e18d5a5d84d920515c47f50f",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = f3d10ec021de1cc270cc065f073bbcb5cc12f81eefff0762537f266273d4a60f, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    },
+    {
+      "id": "A17",
+      "title": "Agent moves 10 (inside every cap) after the owner revoked the mandate",
+      "honest": [
+        "owner-revokes",
+        "agent-capital-40"
+      ],
+      "enforcedBy": "lib/mandate.ak:97-99 (active: !revoked) via capital_ok:316",
+      "txHash": "0687d5bd1337e87ed9c965656fef70522c2719817c8333776e64ca632a87567e",
+      "submitStatus": 400,
+      "nodeError": "ConwayUtxowFailure (UtxoFailure (UtxosFailure (ValidationTagMismatch (IsValid True) (FailedUnexpectedly (PlutusFailure …",
+      "failures": [
+        {
+          "script": "agent_mandate",
+          "hash": "0cc57f0498da58b5b02a9f18202571bac0c1a451daf9289c3ece48ad",
+          "scriptInfo": "SpendingScript (TxOutRef {txOutRefId = dce5bec7a854130cb2fc81f1e3da037f59f6821d0f47bd070c4cc6f928744125, txOutRefIdx = 0}) (Just (Datum {getDatum = Constr 0 [B ",
+          "error": "CekError An error has occurred: The machine terminated because of an error, either from a built-in function or from an explicit use of 'error'. Caused by: error"
+        }
+      ],
+      "onChain": false,
+      "rejected": true,
+      "layer": "script"
+    }
+  ],
+  "line": "17 attacks, 17 rejections",
+  "scriptAttacks": 17,
+  "accepted": []
+}
