@@ -5,7 +5,7 @@ import type { LiveState } from "../../off-chain/src/liveState.js";
 import { DEMO_NAMES as DEMO_WALLETS } from "../../off-chain/src/demoNames.js";
 import { netDebtors } from "../../off-chain/src/topologies.js";
 import { act } from "./api.js";
-import { t } from "./i18n.js";
+import { lang, t } from "./i18n.js";
 import { connected, refresh } from "./net.js";
 import { applyEvent, planHtml, viewHtml, type PlanState } from "./utxoview.js";
 import { badge, compareTable, el, errorText, esc, money, ON_CHAIN, txLink } from "./ui.js";
@@ -149,7 +149,23 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
         plan = undefined;
         paint();
         const rowOf = (id: string) => (id === "settle" ? settleRow : rows[1 + Number(id.slice(3))]);
+        let shrunk: { excluded: string[]; kept: string } | null = null;
         const done = await act({ action: "rerun", legs: ring, settle, registered }, (event) => {
+          if (event.type === "round" && event.excluded.length) {
+            // Admission gate or adaptive planner: the round goes on without these companies.
+            shrunk = { excluded: event.excluded, kept: event.legs.map((l) => nameOf(l.debtor) + "→" + nameOf(l.creditor) + " " + l.amount).join(", ") };
+            ring.forEach((leg, index) => {
+              if (event.excluded.includes(leg.debtor) || event.excluded.includes(leg.creditor)) set(rows[1 + index]!, "waiting", lang() === "es" ? "fuera de la ronda: mandato (ver Mandatos)" : "left out of the round: mandate (see Mandates)");
+            });
+            paint();
+            return;
+          }
+          if (event.type === "rerun" && shrunk && event.kind === "settle" && event.status === "confirmed" && settleRow) {
+            settleRow.hash = event.txHash;
+            set(settleRow, "done", t("agent.confirmed"));
+            paint();
+            return;
+          }
           if (event.type !== "batches" && event.type !== "tx" && event.type !== "batch") return;
           plan = applyEvent(plan, event);
           if (event.type === "tx") {
@@ -170,6 +186,20 @@ async function run(ring: { debtor: string; creditor: string; amount: number }[],
           }
           paint();
         });
+        if (shrunk) {
+          const s = shrunk as { excluded: string[]; kept: string };
+          if (done.error) throw new Error(done.error);
+          settled = true;
+          const last = rows[rows.length - 1]!;
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          const after = await refresh();
+          set(last, "done", t("rerun.ready"));
+          paint(
+            '<p class="neg">' + (lang() === "es" ? "La ronda se achicó: quedaron fuera " + s.excluded.map(nameOf).join(", ") + " (su mandato no cubre su parte; está en Requiere atención). Se liquidó el resto: " + s.kept + "." : "The round shrank: " + s.excluded.map(nameOf).join(", ") + " left out (its mandate does not cover its part; see Needs attention). The rest settled: " + s.kept + ".") + "</p>" + balances(before!, after),
+          );
+          buttons.forEach((button) => (button.disabled = false));
+          return;
+        }
         // Registrations that confirmed stay confirmed even when the action failed later.
         for (const [index, hash] of done.txHashes.slice(0, ring.length).entries()) if (!registered[index] && !done.error) registered[index] = hash;
         if (done.error) throw new Error(done.error);

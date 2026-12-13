@@ -9,11 +9,17 @@
 
 import { DEMO_NAMES } from "../../off-chain/src/demoNames.js";
 import type { ActEvent, ActRequest, BusyBody } from "../../off-chain/src/server/agentApi.js";
-import { t, type Key } from "./i18n.js";
+import { lang, t, type Key } from "./i18n.js";
 import { setPending, startJob, update, type Job } from "./running.js";
 import { applyEvent, ownerText, refShort } from "./utxoview.js";
 
 export type DoneEvent = Extract<ActEvent, { type: "done" }>;
+
+/** Every streamed event also goes here: the attention queue listens (attentionHook.ts). */
+let hook: ((event: ActEvent, request: ActRequest) => void) | null = null;
+export function setActHook(next: (event: ActEvent, request: ActRequest) => void): void {
+  hook = next;
+}
 
 const CODES: Record<string, Key> = {
   busy: "api.busy",
@@ -46,6 +52,8 @@ function labelOf(request: ActRequest): string {
       return t("run.a.register", { d: nameOf(request.leg.debtor), c: nameOf(request.leg.creditor), n: request.leg.amount });
     case "settle":
       return t("run.a.settle");
+    case "amend":
+      return (lang() === "es" ? "Enmienda del mandato de " : "Amend the mandate of ") + nameOf(request.mandate);
     default:
       return t("run.a.rerun");
   }
@@ -170,6 +178,11 @@ async function readStream(response: Response, request: ActRequest, onEvent: (eve
           txHash: event.type === "tx" && event.hash ? event.hash : job.txHash,
         });
       }
+    }
+    try {
+      hook?.(event, request);
+    } catch {
+      // The queue never breaks a run.
     }
     onEvent(event);
   };

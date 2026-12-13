@@ -21,11 +21,15 @@ import { DEMO_NAMES } from "../demoNames.js";
 import { demoWallet, executeSelectionParallel, type ExecEvent, type StepResult } from "../executor.js";
 import { readLiveState, selectOnLive, type PreprodRecord } from "../liveState.js";
 import { openBlockfrost, outputAddress, setSubmitHook, utxoRef } from "../protocol.js";
-import { registerKeyObligation, rerunRing, rerunRingParallel, type RerunEvent } from "../rerun.js";
+import { checkRing, registerKeyObligation, rerunRing, rerunRingParallel, type RerunEvent } from "../rerun.js";
 import { makeLabeler } from "../labels.js";
 import type { TxEvent } from "../parallel.js";
 import type { Selection, SplitLeg, TopologyStep } from "../topologies.js";
 import { allow, envFlag, envNumber } from "./guards.js";
+import { classifyMove, PERIODS, TEMPLATES, templateChange, type AmendChange, type Rejection, type TemplateId, type TemplateParams } from "../attention.js";
+import { amendMandate, planAmendment } from "../amend.js";
+import { mockUnit } from "../liveState.js";
+import { adaptAfterFailure, admitRound, type Admission } from "../rounds.js";
 
 export type Move = { source: string; total: number; split: SplitLeg[] };
 
@@ -38,7 +42,9 @@ export type ActRequest =
   /** One obligation of a ring, registered on its own so a failed step can be retried alone. */
   | { action: "register"; leg: Leg }
   /** Settle a ring whose obligations are already registered (their tx hashes, in the order of legs). */
-  | { action: "settle"; legs: Leg[]; registered: string[] };
+  | { action: "settle"; legs: Leg[]; registered: string[] }
+  /** The owner rewrites one mandate (Owner redeemer): an explicit change, or a template with parameters. */
+  | { action: "amend"; mandate: string; change?: AmendChange; template?: TemplateId; params?: Partial<TemplateParams> };
 
 /** What the server knows right now. The in-flight lock is per instance; the mempool and the recent txs are read from the chain. */
 export type Pending = {
@@ -57,6 +63,10 @@ export type ActEvent =
   | ({ type: "step" } & ExecEvent)
   | ({ type: "rerun" } & RerunEvent)
   | TxEvent
+  | { type: "rejected"; mandate: string; rejections: Rejection[] }
+  /** Admission gate and adaptive planner: who joins the round, who is left out and why. */
+  | { type: "round"; phase: "admission" | "adaptive"; admissions?: Admission[]; excluded: string[]; legs: Leg[]; note?: string }
+  | { type: "amend"; mandate: string; status: "building" | "confirmed" | "refused"; txHash?: string; problems?: string[]; diff?: { field: string; from: string; to: string }[] }
   | { type: "done"; txHashes: string[]; steps?: { kind: string; txHashes: string[]; error?: string }[]; error?: string };
 
 /** A UTxO that an in-flight tx spends. `overlaps`: the request also spends from the same owner (same wallet or mandate). */
@@ -74,6 +84,8 @@ export function wantedOwners(request: ActRequest): Set<string> | null {
       return new Set(request.legs.map((leg) => "wallet:" + leg.debtor));
     case "register":
       return new Set(["wallet:" + request.leg.debtor]);
+    case "amend":
+      return new Set(["wallet:" + request.mandate, "mandate:" + request.mandate]);
     default:
       return null;
   }
@@ -189,7 +201,65 @@ export function parseRequest(raw: unknown, maxMock: number): ActRequest {
     });
     return { action: "settle", legs: body.legs.map((item: Record<string, unknown>) => leg(item)), registered };
   }
-  throw new ApiError(400, "bad_request", "action must be agent, capital, rerun, register or settle");
+  if (body.action === "amend") return { action: "amend", ...parseAmend(body) };
+  throw new ApiError(400, "bad_request", "action must be agent, capital, rerun, register, settle or amend");
+}
+
+const MANDATE_IDS = new Set(["andes", "sur", "pampeana"]);
+const HASH = /^[0-9a-f]{56}$/;
+
+/** Validates an amendment body. The datum-level policy (bounds, allowlist) is checked again against the live datum. */
+function parseAmend(body: Record<string, unknown>): { mandate: string; change?: AmendChange; template?: TemplateId; params?: Partial<TemplateParams> } {
+  const mandate = String(body.mandate ?? "").toLowerCase();
+  if (!MANDATE_IDS.has(mandate)) throw new ApiError(400, "bad_request", "mandate: andes, sur or pampeana");
+  const num = (value: unknown, what: string, min: number, max: number) => (value === undefined ? undefined : int(value, min, max, what));
+  if (body.template !== undefined) {
+    const template = String(body.template) as TemplateId;
+    if (!TEMPLATES.some((item) => item.id === template)) throw new ApiError(400, "bad_request", "unknown template");
+    const raw = (body.params ?? {}) as Record<string, unknown>;
+    const periodLength = num(raw.periodLength, "periodLength", 0, 30 * 86_400_000);
+    if (periodLength !== undefined && !PERIODS.includes(periodLength as (typeof PERIODS)[number])) throw new ApiError(400, "bad_request", "periodLength must be one of " + PERIODS.join(", "));
+    const destinations = raw.destinations === undefined ? undefined : Array.isArray(raw.destinations) ? raw.destinations.map((item) => String(item).toLowerCase()) : null;
+    if (destinations === null || destinations?.some((item) => item !== "*" && !MANDATE_IDS.has(item))) throw new ApiError(400, "bad_request", "destinations: demo mandate ids only");
+    return {
+      mandate,
+      template,
+      params: {
+        perTx: num(raw.perTx, "perTx", 1, 1_000_000),
+        perPeriod: num(raw.perPeriod, "perPeriod", 1, 1_000_000),
+        periodLength,
+        destinations,
+        expiryDays: num(raw.expiryDays, "expiryDays", 1, 400),
+      },
+    };
+  }
+  const raw = (body.change ?? {}) as Record<string, unknown>;
+  const hashes = (value: unknown, what: string) => {
+    if (value === undefined) return undefined;
+    if (!Array.isArray(value) || value.length > 4) throw new ApiError(400, "bad_request", what + ": up to 4 script hashes");
+    return value.map((item) => {
+      const text = String(item).toLowerCase();
+      if (!HASH.test(text)) throw new ApiError(400, "bad_request", what + ": script hashes only (56 hex); key addresses are never allowlisted");
+      return text;
+    });
+  };
+  const periodLength = num(raw.periodLength, "periodLength", 0, 30 * 86_400_000);
+  if (periodLength !== undefined && !PERIODS.includes(periodLength as (typeof PERIODS)[number])) throw new ApiError(400, "bad_request", "periodLength must be one of " + PERIODS.join(", "));
+  const bool = (value: unknown) => (value === undefined ? undefined : value === true);
+  const change: AmendChange = {
+    maxPerTx: num(raw.maxPerTx, "maxPerTx", 1, 1_000_000),
+    maxPerPeriod: num(raw.maxPerPeriod, "maxPerPeriod", 1, 1_000_000),
+    periodLength,
+    addScripts: hashes(raw.addScripts, "addScripts"),
+    removeScripts: hashes(raw.removeScripts, "removeScripts"),
+    expiry: raw.expiry === undefined ? undefined : int(raw.expiry, Date.now(), Date.now() + 400 * 86_400_000, "expiry"),
+    revoked: bool(raw.revoked),
+    canSettleNetting: bool(raw.canSettleNetting),
+    resetPeriod: bool(raw.resetPeriod),
+  };
+  for (const key of Object.keys(change) as (keyof AmendChange)[]) if (change[key] === undefined) delete change[key];
+  if (Object.keys(change).length === 0) throw new ApiError(400, "bad_request", "change: nothing to amend");
+  return { mandate, change };
 }
 
 const plain = <T>(value: T): T =>
@@ -293,7 +363,7 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
       ? request.legs.length + (request.settle === false ? 0 : 1)
       : request.action === "capital"
         ? request.moves.length
-        : request.action === "register" || request.action === "settle"
+        : request.action === "register" || request.action === "settle" || request.action === "amend"
           ? 1
           : 3;
 
@@ -393,6 +463,46 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
     };
   };
 
+  /** Settles obligations that are already registered (one or more legs with a single net debtor). */
+  async function settleRegistered(legs: Leg[], registeredHashes: string[], emit: (event: ActEvent) => void): Promise<string> {
+    const { provider, builder } = chain();
+    const parties: Party[] = [];
+    for (const party of new Set(legs.flatMap((leg) => [leg.debtor, leg.creditor]))) {
+      const wallet = await demoWallet(provider, party);
+      parties.push({ id: party, wallet, address: await wallet.getChangeAddress() });
+    }
+    const party = (name: string) => parties.find((item) => item.id === name)!;
+    const settingsUtxos = await provider.fetchUTxOs(record.settingsTx);
+    const settings = settingsUtxos.find((utxo) => outputAddress(utxo) === record.deployment.settingsAddress);
+    if (!settings) throw new Error("The Settings UTxO is not on chain");
+    const open = await provider.fetchAddressUTxOs(record.deployment.obligationAddress);
+    const registered: RegisteredObligation[] = [];
+    for (const [index, leg] of legs.entries()) {
+      const hash = registeredHashes[index]!;
+      const utxo = open.find((item) => utxoRef(item).txHash === hash);
+      if (!utxo) throw new Error("The obligation of leg " + (index + 1) + " (" + hash.slice(0, 8) + "…) is not open on chain yet");
+      const raw = (utxo.output as { plutusData?: string }).plutusData;
+      if (!raw) throw new Error("The obligation of leg " + (index + 1) + " has no inline datum");
+      const datum = readObligationDatum(raw);
+      registered.push({ txHash: hash, utxo, debtor: leg.debtor, creditor: leg.creditor, amount: datum.amount, due: datum.due });
+    }
+    const plan = planSettlement(registered, record.deployment.feeCapBps);
+    emit({ type: "rerun", kind: "settle", status: "building", debtor: plan.debtorId } as ActEvent);
+    const hash = await settleBatch({ builder, provider, payer: party(plan.debtorId).wallet, deployment: record.deployment, settings, obligations: registered, parties });
+    emit({ type: "rerun", kind: "settle", status: "confirmed", txHash: hash, debtor: plan.debtorId } as ActEvent);
+    return hash;
+  }
+
+  /** Waits until the obligation outputs are visible to the indexer. */
+  async function untilOpen(hashes: string[]): Promise<void> {
+    const { provider } = chain();
+    for (let i = 0; i < 20; i++) {
+      const open = await provider.fetchAddressUTxOs(record.deployment.obligationAddress);
+      if (hashes.every((hash) => open.some((item) => utxoRef(item).txHash === hash))) return;
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  }
+
   async function run(request: ActRequest, emit: (event: ActEvent) => void): Promise<void> {
     const { provider, builder } = chain();
     emit({ type: "accepted", action: request.action });
@@ -459,6 +569,60 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
         return;
       }
       if (request.action === "rerun") {
+        // 1+2. Pre-flight and admission gate against the live mandate datums.
+        const live = await readLiveState(provider, record);
+        const views = live.companies.filter((item) => item.mandate).map((item) => ({ id: item.id, hash: item.mandate!.hash, terms: item.mandate!.terms, hold: item.mandate!.hold }));
+        const now = Date.now();
+        const gate = admitRound({ legs: request.legs, mandates: views, nettingHash: record.deployment.nettingHash, now, closeAt: now + 10 * 60_000 });
+        emit({ type: "round", phase: "admission", admissions: gate.admissions, excluded: gate.excluded, legs: gate.legs });
+        if (gate.excluded.length) {
+          for (const item of gate.admissions.filter((a) => !a.admitted && a.rejections.length)) emit({ type: "rejected", mandate: item.company, rejections: item.rejections });
+          if (!gate.legs.length) {
+            emit({ type: "done", txHashes: [], error: "round_on_hold: no company left after the admission gate (" + gate.excluded.join(", ") + ")" });
+            return;
+          }
+          const registeredKept = gate.kept.map((index) => request.registered?.[index] ?? null);
+          if (gate.legs.length < 2 || checkRing(gate.legs.map((leg) => ({ ...leg, amount: BigInt(leg.amount) })), record.deployment.feeCapBps)) {
+            // The shrunk round is not a ring: register what is missing, then settle it as a batch.
+            const hashes: string[] = [];
+            const parties: Party[] = [];
+            for (const party of new Set(gate.legs.flatMap((leg) => [leg.debtor, leg.creditor]))) {
+              const wallet = await demoWallet(provider, party);
+              parties.push({ id: party, wallet, address: await wallet.getChangeAddress() });
+            }
+            const settingsUtxos = await provider.fetchUTxOs(record.settingsTx);
+            const settings = settingsUtxos.find((utxo) => outputAddress(utxo) === record.deployment.settingsAddress)!;
+            for (const [index, leg] of gate.legs.entries()) {
+              if (registeredKept[index]) {
+                hashes.push(registeredKept[index]!);
+                continue;
+              }
+              emit({ type: "rerun", kind: "register", leg: plain({ ...leg }), status: "building" } as unknown as ActEvent);
+              const item = await registerKeyObligation({
+                builder,
+                provider,
+                deployment: record.deployment,
+                settings,
+                debtor: parties.find((p) => p.id === leg.debtor)!,
+                creditor: parties.find((p) => p.id === leg.creditor)!,
+                amount: BigInt(leg.amount),
+                due: BigInt(Date.now() + 10 * 24 * 60 * 60 * 1000),
+              });
+              emit({ type: "rerun", kind: "register", leg: plain({ ...leg }), status: "confirmed", txHash: item.txHash } as unknown as ActEvent);
+              hashes.push(item.txHash);
+            }
+            if (request.settle === false) {
+              emit({ type: "done", txHashes: hashes });
+              return;
+            }
+            await untilOpen(hashes);
+            const settled = await settleRegistered(gate.legs, hashes, emit);
+            emit({ type: "done", txHashes: [...hashes, settled] });
+            return;
+          }
+          request.legs = gate.legs;
+          request.registered = registeredKept;
+        }
         const parties = [];
         for (const party of new Set(request.legs.flatMap((leg) => [leg.debtor, leg.creditor]))) {
           const wallet = await demoWallet(provider, party);
@@ -480,10 +644,56 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
         });
         const failed = out.results.find((item) => item.error);
         const hashes = [...out.registrations.filter((hash): hash is string => Boolean(hash)), ...(out.settlement ? [out.settlement] : [])];
+        // 3. Adaptive planner: a leg failed and nothing settled. Settle the rest without that company.
+        const legs = request.legs;
+        const failedLegs = legs.map((_, index) => index).filter((index) => !out.registrations[index]);
+        if (failed && !out.settlement && request.settle !== false && failedLegs.length && failedLegs.length < legs.length) {
+          const adapt = adaptAfterFailure(legs, out.registrations, failedLegs);
+          emit({ type: "round", phase: "adaptive", excluded: adapt.dropped, legs: adapt.legs, note: contention(failed.error!) });
+          if (adapt.legs.length) {
+            try {
+              await untilOpen(adapt.registered);
+              const settled = await settleRegistered(adapt.legs, adapt.registered, emit);
+              emit({ type: "done", txHashes: [...hashes, settled], error: "round_shrunk: settled without " + adapt.dropped.join(", ") + " (" + contention(failed.error!) + ")" });
+              return;
+            } catch (error) {
+              emit({ type: "done", txHashes: hashes, error: contention(error instanceof Error ? error.message : String(error)) });
+              return;
+            }
+          }
+        }
         emit({ type: "done", txHashes: hashes, ...(failed ? { error: contention(failed.error!) } : {}) });
         return;
       }
+      if (request.action === "amend") {
+        const target = record.mandates.find((item) => item.id === request.mandate)!;
+        const policy = { allowedHashes: record.mandates.map((item) => item.hash), nettingHash: record.deployment.nettingHash };
+        const utxos = await provider.fetchAddressUTxOs(target.address);
+        const { selectRenewInputs } = await import("../renew.js");
+        const old = selectRenewInputs(target, utxos).terms;
+        const now = Date.now();
+        const change = request.template
+          ? templateChange(request.template, request.params ?? {}, { self: target.id, mandates: record.mandates, nettingHash: policy.nettingHash, now, currentExpiry: old.expiry })
+          : request.change!;
+        const { next, problems } = planAmendment(target, old, change, policy, now);
+        const { diffTerms } = await import("../attention.js");
+        const nameOf = (hash: string) => record.mandates.find((item) => item.hash === hash)?.id ?? (hash === policy.nettingHash ? "netting" : hash.slice(0, 8));
+        const diff = diffTerms(old, next, nameOf);
+        if (problems.length) {
+          emit({ type: "amend", mandate: target.id, status: "refused", problems, diff });
+          emit({ type: "done", txHashes: [], error: "amendment refused: " + problems.join("; ") });
+          return;
+        }
+        emit({ type: "amend", mandate: target.id, status: "building", diff });
+        const owner = await demoWallet(provider, target.id);
+        const ownerHash = resolvePaymentKeyHash(await owner.getChangeAddress());
+        const result = await amendMandate({ builder, provider, record: target, unit: mockUnit(record.deployment), change, policy, owner, ownerHash, now });
+        emit({ type: "amend", mandate: target.id, status: "confirmed", txHash: result.txHash, diff });
+        emit({ type: "done", txHashes: [result.txHash] });
+        return;
+      }
       const state = await readLiveState(provider, record);
+      const liveMandates = state.companies.filter((item) => item.mandate).map((item) => ({ id: item.id, hash: item.mandate!.hash, terms: item.mandate!.terms, hold: item.mandate!.hold }));
       let selection: Selection;
       if (request.action === "agent") {
         selection = selectOnLive(state, record, request.instruction, request.lang ?? "en");
@@ -502,6 +712,23 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
           moved: move.total,
         }));
         selection = { instruction: { kind: "balancer" }, steps, narrative: [] } as unknown as Selection;
+        // Pre-flight: the same rules as agent_mandate, on the live datum. A refused move is not submitted.
+        const refused = request.moves
+          .map((move) => ({ move, rejections: classifyMove(liveMandates, record.mandates, move, Date.now(), maxMock) }))
+          .filter((item) => item.rejections.length > 0);
+        if (refused.length) {
+          for (const item of refused) emit({ type: "rejected", mandate: item.move.source, rejections: item.rejections });
+          emit({ type: "done", txHashes: [], error: "mandate_rejected: " + refused.flatMap((item) => item.rejections.map((r) => r.code)).join(", ") });
+          return;
+        }
+      }
+      if (request.action === "agent") {
+        for (const step of selection.steps.filter((item) => item.blocked && item.capital)) {
+          for (const move of step.capital!) {
+            const rejections = classifyMove(liveMandates, record.mandates, move, Date.now(), maxMock);
+            if (rejections.length) emit({ type: "rejected", mandate: move.source, rejections });
+          }
+        }
       }
       emit({ type: "plan", ...summary(selection) });
       const results = await executeSelectionParallel({

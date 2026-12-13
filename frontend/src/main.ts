@@ -3,6 +3,9 @@ import "./style.css";
 import { renderAgent } from "./agent.js";
 import { lang, setLang, t, type Key } from "./i18n.js";
 import { renderLive } from "./live.js";
+import { renderMandates } from "./mandates.js";
+import { onQueue, openCount } from "./queue.js";
+import "./attentionHook.js";
 import { connected, lastState, onLive, startPolling } from "./net.js";
 import { renderRadar } from "./radar.js";
 import { renderRerun } from "./rerun.js";
@@ -15,6 +18,7 @@ const VIEWS: { id: string; label: Key; render: (root: HTMLElement) => void }[] =
   { id: "agente", label: "tab.agent", render: renderAgent },
   { id: "rerun", label: "tab.rerun", render: renderRerun },
   { id: "topologias", label: "tab.topologies", render: renderTopologies },
+  { id: "mandatos", label: "tab.mandates", render: renderMandates },
   { id: "radar", label: "tab.radar", render: renderRadar },
 ];
 
@@ -50,7 +54,7 @@ function shell(): void {
       </div>
     </div>
   </header>
-  <nav class="tabs" role="tablist">${VIEWS.map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${t(view.label)}</a>`).join("")}</nav>
+  <nav class="tabs" role="tablist">${VIEWS.map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${t(view.label)}${view.id === "mandatos" ? '<span class="q-count" id="q-count"></span>' : ""}</a>`).join("")}</nav>
   <section id="running" class="running" aria-live="polite"></section>
   <main id="view"></main>
   <footer class="foot">${t("foot")}</footer>`;
@@ -58,6 +62,7 @@ function shell(): void {
     button.addEventListener("click", () => {
       setLang(button.dataset.lang === "es" ? "es" : "en");
       shell();
+      paintCount();
       mountRunning();
       route();
     }),
@@ -72,7 +77,15 @@ function route(): void {
   window.scrollTo({ top: 0 });
 }
 
+function paintCount(): void {
+  const badge = document.querySelector("#q-count");
+  const n = openCount();
+  if (badge) badge.textContent = n ? " " + n : "";
+}
+onQueue(paintCount);
+
 shell();
+paintCount();
 mountRunning();
 window.addEventListener("hashchange", route);
 route();
