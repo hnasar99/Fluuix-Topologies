@@ -29,4 +29,5 @@ This file was added after the AlwaysTrue Cardano DevX Hackathon deadline (post-s
 
 - SECURITY.md: 17 malicious transactions sent to a preprod node, all refused by a script, replies stored in security/node-replies/
 - docs/threat-model.md: each threat mapped to the tests that cover it
+- docs/preprod-tusdm.md: a second preprod deployment that settles in Moneta's tUSDM (post-deadline), with every transaction hash; frontend/public/preprod-tusdm.json is its record
 - `just check-preprod`: recompiles the validators and compares their hashes with the deployed preprod scripts using the public Koios API
