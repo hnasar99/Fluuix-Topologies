@@ -3,16 +3,22 @@
 // Recompiles every validator from this checkout (the bundled blueprint, built
 // by "aiken build"), applies the same parameters the deployment used, and
 // compares the resulting script hashes and addresses with:
-//   1. the deployment recorded in frontend/public/preprod.json, and
+//   1. the deployment recorded in frontend/public/preprod.json (the judged mock-token
+//      deployment) and, when present, frontend/public/preprod-tusdm.json (the
+//      post-deadline deployment that settles in Moneta's tUSDM), and
 //   2. the script bytes the chain itself holds, read from the public Koios
 //      preprod API (no key, no wallet, no secrets).
 // The one-shot seeds (Settings and each mandate) are not secrets: they are the
 // inputs of the transactions that minted the NFTs, read from the same API.
 //
+// For each deployment it also reads the Settings datum from the chain and checks
+// that the settlement asset, fee cap, party limit and netting hash it holds are the
+// recorded ones: the asset is not a parameter of any script, only of that datum.
+//
 // Usage: just check-preprod   (or: cd off-chain && npx tsx scripts/check-preprod.ts)
 // Exit code 0 only when every hash matches. KOIOS_URL overrides the endpoint.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { blake2b } from "@noble/hashes/blake2b";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils";
@@ -21,9 +27,11 @@ import { compileMandate } from "../src/mandate.js";
 import { compileScripts } from "../src/protocol.js";
 
 const KOIOS = (process.env.KOIOS_URL ?? "https://preprod.koios.rest/api/v1").replace(/\/$/, "");
-const recordPath = resolve(import.meta.dirname, "../../frontend/public/preprod.json");
-const record = JSON.parse(readFileSync(recordPath, "utf-8"));
-const dep = record.deployment;
+const publicDir = resolve(import.meta.dirname, "../../frontend/public");
+const RECORDS = [
+  { label: "preprod.json (mock token, judged)", path: resolve(publicDir, "preprod.json"), required: true },
+  { label: "preprod-tusdm.json (tUSDM, post-deadline)", path: resolve(publicDir, "preprod-tusdm.json"), required: false },
+];
 
 // The deployed preprod addresses the README and the pitch cite.
 const PUBLISHED_MANDATES: Record<string, string> = {
@@ -66,7 +74,6 @@ function v3Hash(singleWrapped: string): string {
 const meshHash = (code: string) => v3Hash(unwrapCbor(code));
 
 type Row = { item: string; recompiled: string; recorded: string; onChain: string; ok: boolean };
-const rows: Row[] = [];
 const short = (h: string) => (h ? h.slice(0, 16) + "…" : "-");
 
 async function onChainBytes(hashes: string[]): Promise<Map<string, string>> {
@@ -81,7 +88,28 @@ async function txInputs(txHash: string): Promise<{ txHash: string; outputIndex: 
   return (tx?.inputs ?? []).map((i: any) => ({ txHash: i.tx_hash, outputIndex: i.tx_index }));
 }
 
-async function main() {
+/** The Settings datum the chain holds, as plain fields. */
+async function onChainSettings(settingsTx: string, settingsAddress: string) {
+  // Koios fills inline_datum.value only when assets and scripts are asked for as well.
+  const [tx] = await koios("/tx_info", { _tx_hashes: [settingsTx], _inputs: true, _assets: true, _scripts: true });
+  const out = (tx?.outputs ?? []).find((o: any) => o.payment_addr?.bech32 === settingsAddress);
+  const config = out?.inline_datum?.value?.fields?.[0]?.fields?.[0]?.fields;
+  if (!config) return null;
+  return {
+    policy: config[0].fields[0].bytes as string,
+    name: config[0].fields[1].bytes as string,
+    feeCapBps: Number(config[1].int),
+    maxParties: Number(config[3].int),
+    nettingHash: config[4].fields[0].bytes as string,
+  };
+}
+
+async function checkRecord(label: string, recordPath: string): Promise<boolean> {
+  const rows: Row[] = [];
+  const record = JSON.parse(readFileSync(recordPath, "utf-8"));
+  const dep = record.deployment;
+  const external = dep.mockScript === "";
+  const settlementAsset = external ? { policy: dep.mockPolicy, name: dep.mockTokenName, ticker: dep.settlementTicker, decimals: dep.settlementDecimals } : undefined;
   // --- Settings, obligation, netting, mock: one seed (the Settings one-shot) ---
   const settingsInputs = await txInputs(record.settingsTx);
   const operator = { kind: "key" as const, hash: dep.operatorHash };
@@ -90,6 +118,7 @@ async function main() {
     const candidate = compileScripts(seed, operator, dep.operatorAddress, 0, {
       feeCapBps: dep.feeCapBps,
       maxParties: dep.maxParties,
+      settlementAsset,
     });
     if (candidate.deployment.settingsPolicy === dep.settingsPolicy) built = candidate;
   }
@@ -97,6 +126,7 @@ async function main() {
   built ??= compileScripts(settingsInputs[0], operator, dep.operatorAddress, 0, {
     feeCapBps: dep.feeCapBps,
     maxParties: dep.maxParties,
+    settlementAsset,
   });
   const d = built.deployment;
 
@@ -114,7 +144,7 @@ async function main() {
   }
 
   const chain = await onChainBytes([
-    d.settingsPolicy, d.obligationPolicy, d.nettingHash, d.mockPolicy,
+    d.settingsPolicy, d.obligationPolicy, d.nettingHash, ...(external ? [] : [d.mockPolicy]),
     ...mandates.map((m) => m.hash),
   ].filter(Boolean));
 
@@ -127,19 +157,31 @@ async function main() {
   check("settings (ContractsLibrary settings_typed)", d.settingsScript, d.settingsPolicy, dep.settingsPolicy);
   check("obligation", d.obligationScript, d.obligationPolicy, dep.obligationPolicy);
   check("netting (withdraw-0)", d.nettingScript, d.nettingHash, dep.nettingHash);
-  check("mock_stablecoin", d.mockScript, d.mockPolicy, dep.mockPolicy);
+  if (!external) check("mock_stablecoin", d.mockScript, d.mockPolicy, dep.mockPolicy);
   for (const m of mandates) {
     const rec = record.mandates.find((r: any) => r.id === m.id);
     check("agent_mandate · " + m.id, m.code, m.hash, rec.hash);
   }
 
+  const judged = !external;
   const addr = [
     ["settings address", d.settingsAddress, dep.settingsAddress],
     ["obligation address", d.obligationAddress, dep.obligationAddress],
-    ...mandates.map((m) => ["mandate address · " + m.id, m.address, PUBLISHED_MANDATES[m.id] ?? record.mandates.find((r: any) => r.id === m.id).address]),
+    ...mandates.map((m) => ["mandate address · " + m.id, m.address, (judged ? PUBLISHED_MANDATES[m.id] : undefined) ?? record.mandates.find((r: any) => r.id === m.id).address]),
   ];
 
-  console.log("Provenance check · preprod · " + KOIOS);
+  // --- The Settings datum on chain: asset, fee cap, party limit, netting script ---
+  const settings = await onChainSettings(record.settingsTx, dep.settingsAddress);
+  const settingsChecks: [string, string, string][] = settings
+    ? [
+        ["Settings datum · settlement asset", settings.policy + settings.name, dep.mockPolicy + dep.mockTokenName],
+        ["Settings datum · fee cap (bps)", String(settings.feeCapBps), String(dep.feeCapBps)],
+        ["Settings datum · party limit", String(settings.maxParties), String(dep.maxParties)],
+        ["Settings datum · netting script", settings.nettingHash, dep.nettingHash],
+      ]
+    : [["Settings datum on chain", "(not readable)", "(expected an inline datum)"]];
+
+  console.log("Provenance check · preprod · " + label + " · " + KOIOS);
   console.log("");
   for (const r of rows) {
     console.log((r.ok ? "✓ " : "✗ ") + r.item.padEnd(44) + " recompiled " + short(r.recompiled) + "  recorded " + short(r.recorded) + "  chain " + (r.onChain.startsWith("(") ? r.onChain : short(r.onChain)));
@@ -150,12 +192,33 @@ async function main() {
     addrOk &&= ok;
     console.log((ok ? "✓ " : "✗ ") + name.padEnd(44) + " " + mine);
   }
-  const allOk = rows.every((r) => r.ok) && addrOk;
+  let settingsOk = true;
+  for (const [name, onChain, recorded] of settingsChecks) {
+    const ok = onChain === recorded && !onChain.startsWith("(");
+    settingsOk &&= ok;
+    console.log((ok ? "✓ " : "✗ ") + name.padEnd(44) + " " + (onChain.length > 60 ? short(onChain) : onChain));
+  }
+  if (external) console.log("  (settlement asset " + dep.settlementTicker + " is an existing token: no script of ours mints it)");
+  const allOk = rows.every((r) => r.ok) && addrOk && settingsOk;
   console.log("");
   console.log(allOk
-    ? "✓ This checkout compiles to exactly the scripts deployed on preprod."
-    : "✗ Mismatch: this checkout does not compile to the deployed scripts (see ✗ rows).");
-  process.exit(allOk ? 0 : 1);
+    ? "✓ " + label + ": this checkout compiles to exactly the scripts deployed on preprod, and Settings holds the recorded asset."
+    : "✗ " + label + ": mismatch with the chain (see ✗ rows).");
+  console.log("");
+  return allOk;
+}
+
+async function main() {
+  let all = true;
+  for (const item of RECORDS) {
+    if (!existsSync(item.path)) {
+      if (item.required) throw new Error("missing " + item.path);
+      continue;
+    }
+    all = (await checkRecord(item.label, item.path)) && all;
+  }
+  console.log(all ? "✓ Every recorded deployment matches the chain." : "✗ At least one deployment does not match the chain.");
+  process.exit(all ? 0 : 1);
 }
 
 main().catch((err) => {
