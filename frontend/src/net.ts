@@ -3,7 +3,10 @@
 // bundle carries no key. Mesh is loaded lazily so the first paint is fast.
 
 import type { PreprodRecord, LiveState } from "../../off-chain/src/liveState.js";
+import { locale } from "./i18n.js";
+import { money } from "./ui.js";
 
+const JUDGED_NETTING_HASH = "fecd9f15e5099f312a346c8100517f774cf6ae9f2a71c632a7dd50d9";
 export const NETTING_STAKE = "stake_test17rlvm8c4u5ye7vf2x3kgzqz30am5ea4wnu48r33j5lw4pkgxq4060";
 
 const url = typeof location === "undefined" ? "" : location.origin + "/api/bf";
@@ -17,11 +20,34 @@ export type PreprodFile = PreprodRecord & {
   obligations: { txHash: string; debtor: string; creditor: string; amount: string }[];
 };
 
+/**
+ * Which deployment the dashboard reads. The default is the judged one (mock
+ * token, /preprod.json). Opening it with ?asset=tusdm reads the post-deadline
+ * deployment that settles in Moneta's tUSDM (/preprod-tusdm.json). Only the
+ * read-only views follow that switch: signing, the Radar button and the agent
+ * panel stay on the judged deployment.
+ */
+export const recordFile = (): string =>
+  typeof location !== "undefined" && new URLSearchParams(location.search).get("asset") === "tusdm" ? "/preprod-tusdm.json" : "/preprod.json";
+
+/** Ticker and decimals of the settlement asset of the record in view; "mock" and 0 until a record loads. */
+const asset = { ticker: "mock", decimals: 0 };
+export const assetTicker = (): string => asset.ticker;
+
+/** Raw base units of the settlement asset, as text with its decimals (1_996_000 at 6 is "1.996"). */
+export function assetFormat(value: number | bigint): string {
+  if (asset.decimals === 0) return money.format(value);
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: asset.decimals }).format(Number(value) / 10 ** asset.decimals);
+}
+
 let recordPromise: Promise<PreprodFile> | null = null;
 export function preprodRecord(): Promise<PreprodFile> {
-  recordPromise ??= fetch("/preprod.json").then((response) => {
-    if (!response.ok) throw new Error("No está preprod.json");
-    return response.json() as Promise<PreprodFile>;
+  recordPromise ??= fetch(recordFile()).then(async (response) => {
+    if (!response.ok) throw new Error("No está " + recordFile().slice(1));
+    const record = (await response.json()) as PreprodFile;
+    asset.ticker = record.deployment.settlementTicker || "mock";
+    asset.decimals = record.deployment.settlementDecimals ?? 0;
+    return record;
   });
   return recordPromise;
 }
@@ -120,11 +146,18 @@ function txDetail(hash: string) {
   return hit;
 }
 
+/** The reward address of the record's netting script, which a settlement withdraws 0 from. */
+async function nettingStake(record: PreprodFile): Promise<string> {
+  const { serializeRewardAddress } = await import("@meshsdk/core");
+  return record.deployment.nettingHash === JUDGED_NETTING_HASH ? NETTING_STAKE : serializeRewardAddress(record.deployment.nettingHash, true, 0);
+}
+
 /** Latest transactions that touch the netting credential, the obligation script or a mandate. */
 export async function history(record: PreprodFile, limit = 14): Promise<HistoryItem[]> {
   const unit = record.deployment.mockPolicy + record.deployment.mockTokenName;
+  const stake = await nettingStake(record);
   const [withdrawals, obligationTxs, ...mandateTxs] = await Promise.all([
-    rest<{ tx_hash: string }[]>(`/accounts/${NETTING_STAKE}/withdrawals?order=desc&count=20`),
+    rest<{ tx_hash: string }[]>(`/accounts/${stake}/withdrawals?order=desc&count=20`),
     rest<{ tx_hash: string; block_time: number }[]>(`/addresses/${record.deployment.obligationAddress}/transactions?order=desc&count=20`),
     ...record.mandates.map((item) =>
       rest<{ tx_hash: string; block_time: number }[]>(`/addresses/${item.address}/transactions?order=desc&count=10`).catch(() => []),
