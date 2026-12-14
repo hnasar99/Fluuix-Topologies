@@ -83,3 +83,36 @@ measure:
 # Adversarial proof on preprod: malicious txs sent to the node must fail a script.
 attack-preprod: build-on-chain
     @just -f off-chain/Justfile attack-preprod
+
+# --- Post-submission tooling (added after the hackathon deadline) ---
+
+# Recompile the validators and compare their hashes and addresses with the
+# preprod deployments (frontend/public/preprod.json and, if present, preprod-tusdm.json, against
+# the chain, via the public Koios API).
+check-preprod: build-on-chain
+    @cd off-chain && npm run --silent bundle-blueprint && npx tsx scripts/check-preprod.ts
+
+# Settle in a real preprod token instead of the mock one: deploy a second set of
+# scripts whose Settings name tUSDM, record it in frontend/public/preprod-tusdm.json
+# (preprod.json is not touched). Needs off-chain/.env.local with a deployer that holds the token.
+# Steps, in order: tusdm-deploy, tusdm-pitch (distribute, register the ring, net it), tusdm-agent-ring
+# (three mandates, the ring between them, settled by the net debtor's agent). See docs/preprod-tusdm.md.
+tusdm-deploy: build-on-chain
+    @just -f off-chain/Justfile tusdm deploy
+tusdm-pitch:
+    @just -f off-chain/Justfile tusdm pitch
+tusdm-agent-ring:
+    @just -f off-chain/Justfile tusdm agent-ring
+
+# Check the stored node replies of the preprod attacks against security/evidence.sha256.
+verify-evidence:
+    @sh scripts/evidence-manifest.sh verify
+
+# Weaken each netting / mandate rule in a temp copy and expect a test to go red. Takes a few minutes.
+mutation-test:
+    @node scripts/mutation-test.mjs
+
+# The devnet e2e with no silent skips: fails if yaci-devkit, the devnet or the blueprint is missing.
+test-e2e-strict: build-on-chain
+    @E2E_STRICT=1 just -f devnet/Justfile test
+

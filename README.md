@@ -6,15 +6,29 @@ Built for the AlwaysTrue Cardano DevX Hackathon 2026 by **Hernán Nasar** (Fluui
 
 Repository: <https://github.com/hnasar99/Fluuix-Topologies>
 
-This repository was formerly named TreasuryBox-Cardano. It was renamed to Fluuix-Topologies on 12 Dec 2026.
-
 The Radar is a demo. Its books are synthetic and the token it settles is a mock with no value.
+
+## Post-submission work (after the hackathon deadline)
+
+**The judged submission is commit [`f4fd285`](https://github.com/hnasar99/Fluuix-Topologies/commit/f4fd285) on `main`.** Everything in this section was done after the deadline, on the `post-submission` branch, and is not part of the judged SHA. The validators deployed on preprod are unchanged.
+
+What the branch adds:
+
+- **Provenance check:** `just check-preprod` recompiles the validators, recovers the seeds from the creation transactions, and compares the script hashes and addresses with `frontend/public/preprod.json` and with the script bytes on chain (public Koios API, no key). Result: every hash matches (settings, obligation, netting, mock token, the three mandates), so this checkout compiles to exactly the scripts deployed on preprod. It also covers the tUSDM deployment below and reads each Settings datum from the chain.
+- **Evidence manifest:** [security/evidence.sha256](security/evidence.sha256), a SHA-256 manifest of the node replies of the 17 attacks (plus L1) and of `security/preprod-attacks.json`; `just verify-evidence` checks it.
+- **CI:** [.github/workflows/ci.yml](.github/workflows/ci.yml) with pinned versions (Aiken v1.1.24 checked by SHA-256, Node 22): Aiken build and tests, off-chain typecheck and tests, evidence manifest, provenance.
+- **Strict end-to-end:** `E2E_STRICT=1` (or `just test-e2e-strict`) makes the devnet tests fail instead of skipping when no Yaci devnet is running.
+- **More Aiken tests:** from 50 tests (48 unit + 2 property) to 92 (84 unit + 8 property) for netting and mandates; [docs/threat-model.md](docs/threat-model.md) maps each threat to its tests, mutations and preprod attack; `just mutation-test` (optional, slow) mutates `lib/logic.ak` and `lib/mandate.ak` and checks that the tests catch each mutation (last full run: 42 mutations, all killed).
+- **Known limitation documented:** `agent_mandate` pins the payment credential, not the stake credential ([SECURITY.md](SECURITY.md#known-limitation-stake-credential-not-pinned)). Roadmap item; no contract change.
+- **Settled with Moneta's real preprod tUSDM:** a second, separate deployment (Settings, obligation, netting and three mandates; `frontend/public/preprod-tusdm.json`) whose Settings name tUSDM instead of the mock token, next to the judged one, which is untouched. A ring of obligations denominated in tUSDM was netted in one transaction, [`f6223810…`](https://preprod.cardanoscan.io/transaction/f6223810eae983a77cdfc1094d1313d0f40fc84c48f4290ff9c0ae3f69f9f696), and the same ring was settled by an agent under its mandate, [`0549dd79…`](https://preprod.cardanoscan.io/transaction/0549dd79b7f816481680549563d57259b982c9cd1c6647f7e1588be65ecf69ee). Every transaction, the balances and how to reproduce it are in [docs/preprod-tusdm.md](docs/preprod-tusdm.md); `just check-preprod` checks this deployment against the chain too. The signing demo still runs on the judged mock deployment.
+- **Hybrid CIP-30 mode (experimental, opt-in):** connect a preprod wallet and play one company while the other four stay server-signed demo wallets. The server builds the unsigned transaction, the wallet signs it (`signTx(tx, true)`), the server merges the witnesses and submits. Demo mode stays the default. Unit-tested offline; **not yet tested end-to-end with a real wallet**. See [docs/cip30-hybrid.md](docs/cip30-hybrid.md).
+- [SKILL.md](SKILL.md) and [llms.txt](llms.txt) for agents (also served by the dashboard), English `lang` and title on the dashboard page.
 
 ## At a glance
 
 - **Live demo:** <https://fluuix-topologies.vercel.app> (English by default, ES toggle).
 - **What is on chain:** Cardano **preprod testnet** only. The settlement asset is a **mock token** with no value; the companies and books are **synthetic data**; the demo owner keys are published testnet wallets. Validators: `obligation`, `netting` (withdraw-0), `agent_mandate`, `settings`, `mock_stablecoin` (Aiken).
-- **Tests:** `cd on-chain && aiken check` (248 checks) and `cd off-chain && npm test` (vitest), or `just test`.
+- **Tests:** `cd on-chain && aiken check` (92 tests: 84 unit + 8 property; Aiken reports 884 checks counting property runs) and `cd off-chain && npm test` (vitest), or `just test`.
 - **Mandates:** each company's agent acts under an on-chain mandate (caps, period, allowlist, expiry, revoked). See [Agent mandates](#agent-mandates), [Renewing the mandates](#renewing-the-mandates) and [Attention queue](#attention-queue-mandate-rejections).
 
 ## What it does
@@ -364,8 +378,8 @@ Notes:
 ## Tests
 
 ```sh
-cd on-chain && aiken check     # 248 checks
-cd off-chain && npm test        # vitest: 132 passing, 1 skipped (the Yaci end-to-end needs a devnet)
+cd on-chain && aiken check     # 92 tests (84 unit + 8 property), 884 checks
+cd off-chain && npm test        # vitest: 168 passing, 1 skipped (the Yaci end-to-end needs a devnet)
 ```
 
 `just test` runs:
@@ -400,7 +414,7 @@ The protocol is non-custodial: the firm does not hold client funds to run a batc
 on-chain/     Aiken validators, including the agent mandate
 off-chain/    MeshJS builders, radar, demo command
 agents/       MCP server and the deterministic demo agent
-frontend/     Radar de red
+frontend/     Network Radar (dashboard)
 devnet/       Yaci DevKit
 spec/         Netting rule, agents, rotating-pool design, batch size
 blueprint/    CIP-57 blueprint written by `just build`

@@ -4,7 +4,7 @@
 import type { LiveState } from "../../off-chain/src/liveState.js";
 import { drawGraph } from "./graph.js";
 import { t, type Key } from "./i18n.js";
-import { connected, history, onLive, preprodRecord, refresh, type HistoryItem, type PreprodFile } from "./net.js";
+import { assetFormat, assetTicker, connected, history, onLive, preprodRecord, refresh, type HistoryItem, type PreprodFile } from "./net.js";
 import { addrLink, ada, badge, dateTime, el, errorText, esc, money, policyLink, short, txLink, txUrl } from "./ui.js";
 import { viewHtml } from "./utxoview.js";
 
@@ -68,12 +68,12 @@ export function renderLive(root: HTMLElement): void {
 
 function renderState(root: HTMLElement, state: LiveState, record: PreprodFile): void {
   const nameOf = (id: string) => state.companies.find((item) => item.id === id)?.short ?? short(id);
-  root.querySelector("#companies")!.innerHTML = `<table class="data"><thead><tr><th>${t("live.col.company")}</th><th class="num">tADA</th><th class="num">mock</th></tr></thead><tbody>${state.companies
+  root.querySelector("#companies")!.innerHTML = `<table class="data"><thead><tr><th>${t("live.col.company")}</th><th class="num">tADA</th><th class="num">${esc(assetTicker())}</th></tr></thead><tbody>${state.companies
     .map(
       (company) => `<tr>
         <th>${esc(company.short)}<div class="addr">${addrLink(company.address)}</div></th>
         <td class="num">${addrLink(company.address, ada(company.lovelace))}</td>
-        <td class="num">${addrLink(company.address, money.format(company.mock))}</td>
+        <td class="num">${addrLink(company.address, assetFormat(company.mock))}</td>
       </tr>`,
     )
     .join("")}</tbody></table>`;
@@ -98,9 +98,9 @@ function renderState(root: HTMLElement, state: LiveState, record: PreprodFile): 
               : badge(t("live.validUntil", { date: dateTime(Number(m.terms.expiry)) }), "ok");
           return `<tr>
             <th>${esc(company.short)} <div class="addr">${policyLink(m.hash)} · ${txLink(m.utxo.input.txHash, t("live.lastUtxo"))}</div></th>
-            <td class="num">${addrLink(m.address, money.format(m.total))}<div class="addr">${t("live.nftUtxo", { n: money.format(m.hold) })}</div></td>
-            <td class="num">${money.format(m.terms.maxAmountPerTx)}</td>
-            <td class="num">${money.format(m.terms.spentInPeriod)} / ${money.format(m.terms.maxAmountPerPeriod)}</td>
+            <td class="num">${addrLink(m.address, assetFormat(m.total))}<div class="addr">${t("live.nftUtxo", { n: assetFormat(m.hold) })}</div></td>
+            <td class="num">${assetFormat(m.terms.maxAmountPerTx)}</td>
+            <td class="num">${assetFormat(m.terms.spentInPeriod)} / ${assetFormat(m.terms.maxAmountPerPeriod)}</td>
             <td>${esc(allowed)}</td>
             <td>${status}${m.terms.canSettleNetting ? " " + badge(t("live.canSettle"), "muted") : ""}</td>
           </tr>`;
@@ -117,7 +117,7 @@ function renderState(root: HTMLElement, state: LiveState, record: PreprodFile): 
       state.companies.map((company) => ({
         id: company.id,
         label: company.short,
-        sub: `${money.format(company.mock)} mock`,
+        sub: `${assetFormat(company.mock)} ${assetTicker()}`,
         href: `https://preprod.cardanoscan.io/address/${company.address}`,
       })),
       open
@@ -130,7 +130,7 @@ function renderState(root: HTMLElement, state: LiveState, record: PreprodFile): 
     ? `<table class="data"><thead><tr><th>${t("live.col.pair")}</th><th class="num">${t("live.col.amount")}</th><th>${t("live.col.due")}</th><th>NFT</th><th>${t("live.col.reg")}</th></tr></thead><tbody>${open
         .map(
           (item) => `<tr><th>${esc(nameOf(item.debtor))} → ${esc(nameOf(item.creditor))}${item.via === "mandate" ? " " + badge(t("live.viaMandates"), "muted") : ""}</th>
-          <td class="num">${money.format(item.amount)}</td>
+          <td class="num">${assetFormat(item.amount)}</td>
           <td>${dateTime(Number(item.due))}</td>
           <td>${policyLink(record.deployment.obligationPolicy, `<code>${short(item.nft.slice(56), 6, 4)}</code>`)}</td>
           <td>${txLink(item.txHash)}${viewHtml(item.txHash)}</td></tr>`,
@@ -145,7 +145,7 @@ function renderContracts(box: Element, record: PreprodFile): void {
     [t("live.k.settings"), `${policyLink(d.settingsPolicy)} · ${addrLink(d.settingsAddress)}`],
     [t("live.k.obligation"), `${policyLink(d.obligationPolicy)} · ${addrLink(d.obligationAddress)}`],
     [t("live.k.netting"), `<code>${short(d.nettingHash)}</code> · ${txLink(record.nettingTx, t("live.registration"))}`],
-    [t("live.k.mock"), policyLink(d.mockPolicy, `<code>${short(d.mockPolicy)}</code> · MOCK`)],
+    [t("live.k.mock"), policyLink(d.mockPolicy, `<code>${short(d.mockPolicy)}</code> · ${d.settlementTicker ? esc(d.settlementTicker) : "MOCK"}`)],
     [t("live.k.fee"), t("live.feeVal", { pct: d.feeCapBps / 100, n: d.maxParties })],
   ];
   box.innerHTML = `<dl class="kv">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
@@ -165,7 +165,7 @@ function renderHistory(box: Element, items: HistoryItem[], record: PreprodFile):
           (item) => `<tr>
           <td>${item.time ? dateTime(item.time) : "—"}</td>
           <td>${t(KIND[item.kind])}${item.kind === "settle" ? ` <span class="muted">· ${t("live.burned", { n: item.obligations })}</span>` : ""}${item.kind === "register" ? ` <span class="muted">· ${t("live.minted")}</span>` : ""}</td>
-          <td class="deltas">${item.deltas.map((d) => `<span class="${d.mock > 0 ? "pos" : "neg"}">${nameOf(d.id)} ${d.mock > 0 ? "+" : ""}${money.format(d.mock)}</span>`).join(" ") || `<span class="muted">${t("live.noMoves")}</span>`}</td>
+          <td class="deltas">${item.deltas.map((d) => `<span class="${d.mock > 0 ? "pos" : "neg"}">${nameOf(d.id)} ${d.mock > 0 ? "+" : ""}${assetFormat(d.mock)}</span>`).join(" ") || `<span class="muted">${t("live.noMoves")}</span>`}</td>
           <td>${txLink(item.hash)}${viewHtml(item.hash)}</td></tr>`,
         )
         .join("")}</tbody></table>`

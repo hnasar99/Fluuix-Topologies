@@ -57,7 +57,10 @@ const indexerUrl = (process.env.INDEXER_URL ?? fileEnv.INDEXER_URL ?? "").trim()
 // When set, a devnet is mandatory: every graceful skip below becomes a hard
 // failure. The end-to-end CI smoke test sets this so a pass proves the seam
 // actually ran (see scripts/devnet-test.sh).
-const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
+// E2E_STRICT=1 is the project-level alias (post-submission): same effect.
+const strictFlag = (value) => !["", "0", "false", "no"].includes((value ?? "").trim().toLowerCase());
+const requireDevnet =
+  (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "" || strictFlag(process.env.E2E_STRICT);
 
 if (!indexerUrl) {
   if (requireDevnet) {
@@ -126,6 +129,9 @@ async function main() {
     }
     pass(`Blueprint loaded: ${validators.length} validator(s) ready to deploy against the devnet.`);
   } else {
+    if (requireDevnet) {
+      fail("No ../blueprint/plutus.json, but a full e2e run is required (E2E_STRICT). Run just build-on-chain first.");
+    }
     skip("No ../blueprint/plutus.json yet — build the on-chain component to deploy against the devnet.");
   }
 

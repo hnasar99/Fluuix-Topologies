@@ -42,3 +42,6 @@ Thumbs.db
 .vercel/
 # Local scratch files
 off-chain/scratch/
+
+# Throwaway agent keys of the tUSDM mandates (post-submission)
+.tusdm-run/

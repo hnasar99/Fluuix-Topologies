@@ -1,0 +1,33 @@
+# Fluuix Topologies
+
+> Multilateral netting for a network of companies on Cardano (preprod testnet). One transaction settles a batch of bilateral obligations: each net debtor pays at most its net position, each creditor receives at least its net minus a capped fee, and the obligation NFTs burn in the same transaction. Company agents act under an on-chain mandate (caps, allowlist, period, expiry, revocation): agents propose, the contract guarantees. Testnet only; the settlement token is a mock with no value; companies are synthetic; not audited.
+
+This file was added after the AlwaysTrue Cardano DevX Hackathon deadline (post-submission). The judged submission is commit f4fd285 on main.
+
+## Start here
+
+- [README](https://github.com/hnasar99/Fluuix-Topologies/blob/main/README.md): what it does, how to run it, the preprod deployment
+- [SKILL.md](https://github.com/hnasar99/Fluuix-Topologies/blob/post-submission/SKILL.md): how an AI agent uses the MCP server and the mandates
+- [Live demo](https://fluuix-topologies.vercel.app): dashboard, English by default; reads are open, signing needs an access code
+
+## Agent interface
+
+- MCP server (stdio, JSON-RPC 2.0, protocol 2024-11-05): run `just mcp` from a clone. No npm package.
+- Tools: get_position, list_opportunities, propose_obligation, accept_obligation, publish_liquidity, settle_batch, distribute_capital, apply_topology
+- Default mode answers from a synthetic book and signs nothing. Chain modes: TOPOLOGIES_STATE (local devnet demo keystore), TOPOLOGIES_NETWORK=preprod with BLOCKFROST_URL (published demo keys)
+- Source: agents/mcp-server/src/handle.ts
+- Wallet mode (post-submission, experimental, not yet tested with a real wallet): a visitor plays one company with a CIP-30 preprod wallet; actions hybrid-build / hybrid-submit / hybrid-fund on /api/agent/act, access code required. docs/cip30-hybrid.md
+
+## Contracts (Aiken, Plutus V3, ContractsLibrary v0.2.0)
+
+- on-chain/validators/obligation.ak: obligation NFT; both parties authorize; settle only with the netting withdraw-0; cancel needs both
+- on-chain/validators/netting.ak + on-chain/lib/logic.ak: the conservation rule (withdraw-0, once per transaction)
+- on-chain/validators/agent_mandate.ak + on-chain/lib/mandate.ak: the agent mandate
+- spec/netting.md, spec/agents.md: design
+
+## Evidence
+
+- SECURITY.md: 17 malicious transactions sent to a preprod node, all refused by a script, replies stored in security/node-replies/
+- docs/threat-model.md: each threat mapped to the tests that cover it
+- docs/preprod-tusdm.md: a second preprod deployment that settles in Moneta's tUSDM (post-deadline), with every transaction hash; frontend/public/preprod-tusdm.json is its record
+- `just check-preprod`: recompiles the validators and compares their hashes with the deployed preprod scripts using the public Koios API

@@ -63,5 +63,10 @@ attack-preprod: _install
     @npm run --silent bundle-blueprint
     npx tsx attacks/preprod.ts
 
+# A command of src/cli.ts against the tUSDM deployment (Moneta's preprod test token, 6 decimals).
+# DEPLOYMENT_FILE keeps frontend/public/preprod.json, the judged mock deployment, untouched.
+tusdm command: _install
+    SETTLEMENT_POLICY=e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c9 SETTLEMENT_ASSET_NAME=0014df10745553444d SETTLEMENT_TICKER=tUSDM SETTLEMENT_DECIMALS=6 DEPLOYMENT_FILE=../frontend/public/preprod-tusdm.json npx tsx src/cli.ts {{command}}
+
 clean:
     @rm -rf node_modules dist

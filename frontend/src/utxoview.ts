@@ -12,8 +12,8 @@ import { makeLabeler } from "../../off-chain/src/labels.js";
 import { DEMO_NAMES } from "../../off-chain/src/demoNames.js";
 import type { PlanEdge, TxEvent, TxView } from "../../off-chain/src/parallel.js";
 import { t, type Key } from "./i18n.js";
-import { preprodRecord, rest } from "./net.js";
-import { ada, esc, money, short, txLink } from "./ui.js";
+import { assetFormat, assetTicker, preprodRecord, rest } from "./net.js";
+import { ada, esc, short, txLink } from "./ui.js";
 
 const nameOf = (id: string) => DEMO_NAMES.find((item) => item.id === id)?.name.split(" ")[0] ?? id;
 
@@ -108,7 +108,7 @@ async function loadChain(hash: string): Promise<void> {
 
 const datumText = (datum: boolean) => '<span class="ev-datum ' + (datum ? "yes" : "no") + '">' + esc(t(datum ? "ev.datum.yes" : "ev.datum.no")) + "</span>";
 const amountText = (mock: string, lovelace: string) =>
-  (mock !== "0" ? "<b>" + esc(money.format(BigInt(mock))) + "</b> mock · " : "") + esc(ada(BigInt(lovelace))) + " tADA";
+  (mock !== "0" ? "<b>" + esc(assetFormat(BigInt(mock))) + "</b> " + esc(assetTicker()) + " · " : "") + esc(ada(BigInt(lovelace))) + " tADA";
 
 function bodyHtml(hash: string): string {
   const entry = views.get(hash);

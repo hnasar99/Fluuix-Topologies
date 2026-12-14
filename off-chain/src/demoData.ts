@@ -54,4 +54,15 @@ export const OBLIGATIONS: Obligation[] = [
 /** The ring above, in the same order. This is the batch the button settles. */
 export const DEMO_RING: Obligation[] = OBLIGATIONS.slice(0, 3);
 
+/**
+ * A ring in the base units of a settlement asset with `decimals` places.
+ * The books above are in whole units; the mock token has none, tUSDM has 6.
+ * `scale` shrinks the amounts (the Radar book is in millions; a real-asset
+ * ring on preprod is in tens).
+ */
+export function ringInBaseUnits(ring: Obligation[], decimals: number, divisor = 1): Obligation[] {
+  const factor = 10n ** BigInt(decimals);
+  return ring.map((item) => ({ ...item, amount: Number((BigInt(item.amount) * factor) / BigInt(divisor)) }));
+}
+
 export const DEMO_LABEL = "Demo: datos sintéticos, token mock";

@@ -32,6 +32,9 @@ import { classifyMove, PERIODS, TEMPLATES, templateChange, type AmendChange, typ
 import { amendMandate, planAmendment } from "../amend.js";
 import { mockUnit } from "../liveState.js";
 import { adaptAfterFailure, admitRound, type Admission } from "../rounds.js";
+import { output } from "@meshsdk/core";
+import { confirmed, notifySubmitted, submitParts } from "../protocol.js";
+import { buildHybridRegister, buildHybridSettle, completeHybrid, HybridError, playerAddress, ticketSecret, type HybridChain, type Player } from "./hybrid.js";
 
 export type Move = { source: string; total: number; split: SplitLeg[] };
 
@@ -46,7 +49,14 @@ export type ActRequest =
   /** Settle a ring whose obligations are already registered (their tx hashes, in the order of legs). */
   | { action: "settle"; legs: Leg[]; registered: string[] }
   /** The owner rewrites one mandate (Owner redeemer): an explicit change, or a template with parameters. */
-  | { action: "amend"; mandate: string; change?: AmendChange; template?: TemplateId; params?: Partial<TemplateParams> };
+  | { action: "amend"; mandate: string; change?: AmendChange; template?: TemplateId; params?: Partial<TemplateParams> }
+  /** Hybrid CIP-30 mode (post-submission): build an unsigned tx for the company the visitor plays with a browser wallet. */
+  | { action: "hybrid-build"; op: "register"; player: Player; leg: Leg }
+  | { action: "hybrid-build"; op: "settle"; player: Player; legs: Leg[]; registered: string[] }
+  /** Hybrid CIP-30 mode: the wallet's witness for a body this server built (ticket), merged with the demo witnesses and submitted. */
+  | { action: "hybrid-submit"; tx: string; witness?: string; ticket: string }
+  /** Hybrid CIP-30 mode: the demo wallet of the played company hands the visitor's wallet some mock token. */
+  | { action: "hybrid-fund"; player: Player; amount: number };
 
 /** What the server knows right now. The in-flight lock is per instance; the mempool and the recent txs are read from the chain. */
 export type Pending = {
@@ -69,6 +79,8 @@ export type ActEvent =
   /** Admission gate and adaptive planner: who joins the round, who is left out and why. */
   | { type: "round"; phase: "admission" | "adaptive"; admissions?: Admission[]; excluded: string[]; legs: Leg[]; note?: string }
   | { type: "amend"; mandate: string; status: "building" | "confirmed" | "refused"; txHash?: string; problems?: string[]; diff?: { field: string; from: string; to: string }[] }
+  /** Hybrid CIP-30 mode: the body the browser wallet signs next. */
+  | { type: "unsigned"; op: "register" | "settle"; tx: string; txHash: string; fee: string; ticket: string; playerSigns: boolean }
   | { type: "done"; txHashes: string[]; steps?: { kind: string; txHashes: string[]; error?: string }[]; error?: string };
 
 /** A UTxO that an in-flight tx spends. `overlaps`: the request also spends from the same owner (same wallet or mandate). */
@@ -88,6 +100,10 @@ export function wantedOwners(request: ActRequest): Set<string> | null {
       return new Set(["wallet:" + request.leg.debtor]);
     case "amend":
       return new Set(["wallet:" + request.mandate, "mandate:" + request.mandate]);
+    case "hybrid-fund":
+      return new Set(["wallet:" + request.player.company]);
+    case "hybrid-build":
+      return new Set((request.op === "register" ? [request.leg] : request.legs).map((leg) => "wallet:" + leg.debtor));
     default:
       return null;
   }
@@ -103,6 +119,8 @@ export type ApiEnv = {
   LOCK_TTL_SECONDS?: string;
   /** Access code required on every signing request (header x-demo-code). Unset: signing is refused. */
   DEMO_ACCESS_CODE?: string;
+  /** Signs the hybrid-mode tickets. Unset: derived from DEMO_ACCESS_CODE. */
+  HYBRID_TICKET_SECRET?: string;
   /** Daily tx cap that applies to requests with the access code (default 300). */
   DAILY_TX_CAP_WITH_CODE?: string;
 };
@@ -217,7 +235,51 @@ export function parseRequest(raw: unknown, maxMock: number): ActRequest {
     return { action: "settle", legs: body.legs.map((item: Record<string, unknown>) => leg(item)), registered };
   }
   if (body.action === "amend") return { action: "amend", ...parseAmend(body) };
-  throw new ApiError(400, "bad_request", "action must be agent, capital, rerun, register, settle or amend");
+  if (body.action === "hybrid-build" || body.action === "hybrid-fund") {
+    const raw = (body.player ?? {}) as Record<string, unknown>;
+    let address: string;
+    try {
+      address = playerAddress(raw.address);
+    } catch (error) {
+      throw new ApiError(400, "bad_request", "player.address: " + (error instanceof Error ? error.message : String(error)));
+    }
+    const player: Player = { company: id(raw.company, "player.company"), address };
+    if (body.action === "hybrid-fund") return { action: "hybrid-fund", player, amount: int(body.amount, 1, maxMock, "amount") };
+    if (body.op === "register") {
+      if (!body.leg || typeof body.leg !== "object") throw new ApiError(400, "bad_request", "leg required");
+      const one = leg(body.leg as Record<string, unknown>);
+      if (one.debtor === one.creditor) throw new ApiError(400, "bad_request", "debtor and creditor must differ");
+      if (one.debtor !== player.company && one.creditor !== player.company) throw new ApiError(400, "bad_request", "the obligation must include the company you play");
+      return { action: "hybrid-build", op: "register", player, leg: one };
+    }
+    if (body.op === "settle") {
+      if (!Array.isArray(body.legs) || body.legs.length < 1 || body.legs.length > 5) throw new ApiError(400, "bad_request", "legs: 1 to 5 items");
+      if (!Array.isArray(body.registered) || body.registered.length !== body.legs.length) throw new ApiError(400, "bad_request", "registered: one tx hash per leg");
+      const registered = body.registered.map((hash) => {
+        const text = String(hash ?? "").toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(text)) throw new ApiError(400, "bad_request", "registered: tx hashes of 64 hex characters");
+        return text;
+      });
+      return { action: "hybrid-build", op: "settle", player, legs: body.legs.map((item: Record<string, unknown>) => leg(item)), registered };
+    }
+    throw new ApiError(400, "bad_request", "op must be register or settle");
+  }
+  if (body.action === "hybrid-submit") {
+    const hex = (value: unknown, what: string, max: number) => {
+      const text = String(value ?? "").trim().toLowerCase();
+      if (!/^[0-9a-f]+$/.test(text) || text.length % 2 || text.length > max) throw new ApiError(400, "bad_request", what + ": CBOR hex");
+      return text;
+    };
+    const ticket = String(body.ticket ?? "");
+    if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(ticket) || ticket.length > 4096) throw new ApiError(400, "bad_request", "ticket required");
+    return {
+      action: "hybrid-submit",
+      tx: hex(body.tx, "tx", 32_768),
+      witness: body.witness === undefined || body.witness === null || body.witness === "" ? undefined : hex(body.witness, "witness", 32_768),
+      ticket,
+    };
+  }
+  throw new ApiError(400, "bad_request", "action must be agent, capital, rerun, register, settle, amend, hybrid-build, hybrid-submit or hybrid-fund");
 }
 
 const MANDATE_IDS = new Set(["andes", "sur", "pampeana"]);
@@ -379,7 +441,7 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
       ? request.legs.length + (request.settle === false ? 0 : 1)
       : request.action === "capital"
         ? request.moves.length
-        : request.action === "register" || request.action === "settle" || request.action === "amend"
+        : request.action === "register" || request.action === "settle" || request.action === "amend" || request.action.startsWith("hybrid-")
           ? 1
           : 3;
 
@@ -523,11 +585,62 @@ export function makeAgentApi(input: { record: PreprodRecord; env: ApiEnv; fetchI
     }
   }
 
+  type HybridRequest = Extract<ActRequest, { action: "hybrid-build" | "hybrid-submit" | "hybrid-fund" }>;
+
+  /** Hybrid CIP-30 mode. Errors become a done event with the message, like the other actions. */
+  async function runHybrid(request: HybridRequest, emit: (event: ActEvent) => void): Promise<void> {
+    const { provider, builder } = chain();
+    const secret = ticketSecret(env);
+    if (!secret) throw new ApiError(503, "signing_disabled", "Hybrid mode needs HYBRID_TICKET_SECRET or DEMO_ACCESS_CODE on the server");
+    const demo = (company: string) => demoWallet(provider, company);
+    try {
+      if (request.action === "hybrid-fund") {
+        const wallet = await demo(request.player.company);
+        const unit = mockUnit(record.deployment);
+        const hash = await submitParts(
+          builder,
+          provider,
+          [output({ address: request.player.address, value: { lovelace: 2_000_000n, [unit]: BigInt(request.amount) } })],
+          wallet,
+          [wallet],
+        );
+        emit({ type: "done", txHashes: [hash] });
+        return;
+      }
+      if (request.action === "hybrid-build") {
+        const settingsUtxos = await provider.fetchUTxOs(record.settingsTx);
+        const settings = settingsUtxos.find((utxo) => outputAddress(utxo) === record.deployment.settingsAddress);
+        if (!settings) throw new Error("The Settings UTxO is not on chain");
+        const ctx: HybridChain = { builder, provider, deployment: record.deployment, settings, demo };
+        const unsigned =
+          request.op === "register"
+            ? await buildHybridRegister({ chain: ctx, player: request.player, leg: request.leg, secret })
+            : await buildHybridSettle({ chain: ctx, player: request.player, legs: request.legs, registered: request.registered, secret });
+        emit({ type: "unsigned", op: request.op, tx: unsigned.tx, txHash: unsigned.txHash, fee: unsigned.fee, ticket: unsigned.ticket, playerSigns: unsigned.playerSigns });
+        emit({ type: "done", txHashes: [] });
+        return;
+      }
+      const done = await completeHybrid({ builder, demo, tx: request.tx, witness: request.witness, ticket: request.ticket, secret });
+      notifySubmitted(done.txHash);
+      emit({ type: "submitted", txHash: done.txHash });
+      await confirmed(provider, done.txHash);
+      emit({ type: "done", txHashes: [done.txHash] });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log("hybrid_error", { action: request.action, code: error instanceof HybridError ? error.code : undefined, message: message.slice(0, 300) });
+      emit({ type: "done", txHashes: [], error: contention(message) });
+    }
+  }
+
   async function run(request: ActRequest, emit: (event: ActEvent) => void): Promise<void> {
     const { provider, builder } = chain();
     emit({ type: "accepted", action: request.action });
     setSubmitHook((txHash) => emit({ type: "submitted", txHash }));
     try {
+      if (request.action === "hybrid-build" || request.action === "hybrid-submit" || request.action === "hybrid-fund") {
+        await runHybrid(request, emit);
+        return;
+      }
       if (request.action === "register" || request.action === "settle") {
         const legs = request.action === "register" ? [request.leg] : request.legs;
         const parties: Party[] = [];

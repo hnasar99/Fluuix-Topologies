@@ -53,13 +53,16 @@ export function mandateTerms(input: {
   assetPolicy: string;
   assetName: string;
   expiry: bigint;
+  /** Caps in base units of the asset. The default suits the mock token (no decimals). */
+  maxAmountPerTx?: bigint;
+  maxAmountPerPeriod?: bigint;
 }): MandateTerms {
   return {
     owner: input.owner,
     agent: input.agent,
     canSettleNetting: true,
-    maxAmountPerTx: 1_000_000n,
-    maxAmountPerPeriod: 1_000_000n,
+    maxAmountPerTx: input.maxAmountPerTx ?? 1_000_000n,
+    maxAmountPerPeriod: input.maxAmountPerPeriod ?? 1_000_000n,
     periodLength: 0n,
     periodStart: 0n,
     spentInPeriod: 0n,
@@ -83,6 +86,8 @@ export async function openCompanyMandate(input: {
   networkId: 0 | 1;
   expiry: bigint;
   avoid?: StoredRef[];
+  maxAmountPerTx?: bigint;
+  maxAmountPerPeriod?: bigint;
 }): Promise<OpenMandate> {
   const compiled = compileMandate(utxoRef(input.seed), input.networkId);
   const terms = mandateTerms({
@@ -92,6 +97,8 @@ export async function openCompanyMandate(input: {
     assetPolicy: input.deployment.mockPolicy,
     assetName: input.deployment.mockTokenName,
     expiry: input.expiry,
+    maxAmountPerTx: input.maxAmountPerTx,
+    maxAmountPerPeriod: input.maxAmountPerPeriod,
   });
   const txHash = await submitParts(
     input.builder,

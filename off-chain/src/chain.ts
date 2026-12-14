@@ -26,6 +26,7 @@ import {
   waitForUtxos,
   type Built,
   type Deployment,
+  type SettlementAsset,
   type TokenLeg,
 } from "./protocol.js";
 
@@ -106,6 +107,8 @@ export async function deployNetwork(input: {
   networkId: 0 | 1;
   feeCapBps?: number;
   maxParties?: number;
+  /** An existing token to settle in, instead of the mock one. */
+  settlementAsset?: SettlementAsset;
 }): Promise<{ deployment: Deployment; settingsTx: string; nettingTx: string; settings: UTxO }> {
   const operatorAddress = await input.operator.getChangeAddress();
   const utxos = await freshUtxos(input.provider, operatorAddress);
@@ -114,6 +117,7 @@ export async function deployNetwork(input: {
   const scripts = compileScripts(utxoRef(seed), operator, operatorAddress, input.networkId, {
     feeCapBps: input.feeCapBps,
     maxParties: input.maxParties,
+    settlementAsset: input.settlementAsset,
   });
   const settingsTx = await submitParts(
     input.builder,
@@ -147,6 +151,33 @@ export async function mintMock(input: {
     mintMockParts(input.deployment, input.payments),
     input.operator,
     [input.operator],
+  );
+}
+
+/**
+ * Send units of the settlement asset from a wallet that already holds them
+ * (the only way to fund a real token such as tUSDM; the mock one is minted).
+ * Every payment carries a little tADA so the output is valid on its own.
+ */
+export async function distributeAsset(input: {
+  builder: TxBuilder;
+  provider: IFetcher;
+  payer: MeshWallet;
+  unit: string;
+  payments: { address: string; amount: bigint; lovelace?: bigint }[];
+}): Promise<string> {
+  return submitParts(
+    input.builder,
+    input.provider,
+    input.payments.map((payment) =>
+      output({
+        address: payment.address,
+        value: { lovelace: payment.lovelace ?? 3_000_000n, [input.unit]: payment.amount },
+        label: "distribute",
+      }),
+    ),
+    input.payer,
+    [input.payer],
   );
 }
 
