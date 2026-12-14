@@ -1,0 +1,103 @@
+# Continuous integration (post-submission: added after the hackathon deadline;
+# the judged submission is commit f4fd285 on main).
+#
+# Same commands as `just test-on-chain` / `just test-off-chain`, written out so
+# the job needs neither just nor a devnet. Versions are pinned: Aiken v1.1.24
+# (tarball checked by SHA-256), Node 22, npm ci from the committed lockfile.
+
+name: CI
+
+on:
+  push:
+    branches: [main, post-submission]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AIKEN_VERSION: v1.1.24
+  AIKEN_SHA256: c378acccdaf9533f3375ea623c948d3dcb21f7e8c5ecbb741162c53653470b13
+
+jobs:
+  test:
+    name: Aiken check + off-chain tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Aiken ${{ env.AIKEN_VERSION }}
+        run: |
+          curl -sSfL -o /tmp/aiken.tgz "https://github.com/aiken-lang/aiken/releases/download/${AIKEN_VERSION}/aiken-x86_64-unknown-linux-musl.tar.gz"
+          echo "${AIKEN_SHA256}  /tmp/aiken.tgz" | sha256sum -c -
+          tar xzf /tmp/aiken.tgz -C /tmp
+          sudo install /tmp/aiken-x86_64-unknown-linux-musl/aiken /usr/local/bin/aiken
+          aiken --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+
+      - name: Build the blueprint (aiken build)
+        working-directory: on-chain
+        run: |
+          aiken build
+          cp -f plutus.json ../blueprint/plutus.json
+
+      - name: Validator tests (aiken check)
+        working-directory: on-chain
+        run: aiken check > ../aiken-check.json
+
+      - name: Aiken summary
+        run: node -e "const s=require('./aiken-check.json').summary; console.log(JSON.stringify(s)); if (s.failed) process.exit(1)"
+
+      - name: Install off-chain dependencies
+        working-directory: off-chain
+        run: npm ci --no-fund --no-audit
+
+      - name: Typecheck
+        working-directory: off-chain
+        run: npm run typecheck
+
+      - name: Off-chain tests (vitest)
+        working-directory: off-chain
+        run: npm test
+
+      - name: Stored preprod evidence matches its SHA-256 manifest
+        run: sh scripts/evidence-manifest.sh verify
+
+  provenance:
+    name: Compiled validators match the preprod deployment
+    runs-on: ubuntu-24.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Aiken ${{ env.AIKEN_VERSION }}
+        run: |
+          curl -sSfL -o /tmp/aiken.tgz "https://github.com/aiken-lang/aiken/releases/download/${AIKEN_VERSION}/aiken-x86_64-unknown-linux-musl.tar.gz"
+          echo "${AIKEN_SHA256}  /tmp/aiken.tgz" | sha256sum -c -
+          tar xzf /tmp/aiken.tgz -C /tmp
+          sudo install /tmp/aiken-x86_64-unknown-linux-musl/aiken /usr/local/bin/aiken
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+
+      - name: Build the blueprint
+        working-directory: on-chain
+        run: |
+          aiken build
+          cp -f plutus.json ../blueprint/plutus.json
+
+      - name: Recompile and compare with the chain (public Koios API, no keys)
+        working-directory: off-chain
+        run: |
+          npm ci --no-fund --no-audit
+          npm run --silent bundle-blueprint
+          npx tsx scripts/check-preprod.ts
