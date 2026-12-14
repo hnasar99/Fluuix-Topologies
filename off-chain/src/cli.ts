@@ -5,6 +5,7 @@ import { hasBundledBlueprint } from "./contract.js";
 import {
   cancelObligation,
   deployNetwork,
+  distributeAsset,
   ensureCollateral,
   fund,
   mintMock,
@@ -14,23 +15,42 @@ import {
   type Party,
   type RegisteredObligation,
 } from "./chain.js";
-import { DEMO_RING } from "./demoData.js";
+import { DEMO_RING, ringInBaseUnits } from "./demoData.js";
 import { DEMO_WALLETS } from "./demoWallets.js";
 import { deserializeDatum, YaciProvider, type UTxO } from "@meshsdk/core";
 
-import { loadEnv, openChain, topupOnDevnet, walletFrom } from "./node.js";
+import { loadEnv, openChain, settlementAssetFromEnv, topupOnDevnet, walletFrom } from "./node.js";
 import { measureBatches } from "./measure.js";
-import { FEE_CAP_BPS, keyCredential, MAX_PARTIES, quantityOf, utxoRef } from "./protocol.js";
+import { agentRing } from "./agentRing.js";
+import {
+  FEE_CAP_BPS,
+  formatUnits,
+  keyCredential,
+  MAX_PARTIES,
+  quantityOf,
+  settlementDecimals,
+  settlementTicker,
+  settlementUnit,
+  settlesInMock,
+  toBaseUnits,
+  utxoRef,
+} from "./protocol.js";
 
 //   npx tsx src/cli.ts
 //   npx tsx src/cli.ts deploy
 //   npx tsx src/cli.ts demo
 //   npx tsx src/cli.ts settle
+//
+// Settling in a real token instead of the mock one (post-submission):
+//   SETTLEMENT_POLICY=<56 hex> SETTLEMENT_ASSET_NAME=<hex> SETTLEMENT_TICKER=tUSDM SETTLEMENT_DECIMALS=6 \
+//   DEPLOYMENT_FILE=../frontend/public/preprod-tusdm.json npx tsx src/cli.ts deploy
+// then the same variables with `pitch` (it sends the token from the deployer
+// instead of minting) and `agent-ring`. DEPLOYMENT_FILE keeps the judged
+// frontend/public/preprod.json out of it.
 
-const DEPLOYMENT_PATHS = [
-  resolve("deployment.json"),
-  resolve("..", "frontend", "public", "deployment.json"),
-];
+const DEPLOYMENT_PATHS = process.env.DEPLOYMENT_FILE
+  ? [resolve(process.env.DEPLOYMENT_FILE)]
+  : [resolve("deployment.json"), resolve("..", "frontend", "public", "deployment.json")];
 
 function printStatus(): void {
   if (!hasBundledBlueprint()) {
@@ -81,6 +101,7 @@ async function deploy(): Promise<void> {
     provider,
     operator: wallet,
     networkId: env.networkId,
+    settlementAsset: settlementAssetFromEnv(process.env),
   });
   const settingsRef = utxoRef(settings);
   const record = {
@@ -100,8 +121,8 @@ async function deploy(): Promise<void> {
   console.log(`  obligation policy ${deployment.obligationPolicy}`);
   console.log(`  obligation address ${deployment.obligationAddress}`);
   console.log(`  netting hash      ${deployment.nettingHash}`);
-  console.log(`  mock policy       ${deployment.mockPolicy}`);
-  console.log(`  mock unit         ${deployment.mockPolicy}${deployment.mockTokenName}`);
+  console.log(`  ${settlesInMock(deployment) ? "mock" : "settlement"} policy   ${deployment.mockPolicy}`);
+  console.log(`  settlement unit   ${settlementUnit(deployment)} (${settlementTicker(deployment)})`);
   console.log(`  settings tx       ${settingsTx}`);
   console.log(`  netting tx        ${nettingTx}`);
 }
@@ -115,12 +136,26 @@ const PITCH_RING = [
 
 const COMPANY_ADA = 50_000_000n;
 const COMPANY_MOCK = 100_000n;
+/** A real settlement asset: each company gets 100 whole units, and the ring is 10 / 8 / 7. */
+const COMPANY_REAL_UNITS = 100;
 
 type OpenObligation = RegisteredObligation;
 
 async function pitch(): Promise<void> {
   const env = requireEnv();
   const record = await readDeployment();
+  const real = !settlesInMock(record.deployment);
+  const decimals = settlementDecimals(record.deployment);
+  const ticker = settlementTicker(record.deployment);
+  const companyAsset = real ? toBaseUnits(COMPANY_REAL_UNITS, decimals) : COMPANY_MOCK;
+  const ring: readonly { debtor: string; creditor: string; amount: bigint; due: string }[] = real
+    ? ringInBaseUnits(DEMO_RING, decimals, 1_000_000).map((item) => ({
+        debtor: item.debtor,
+        creditor: item.creditor,
+        amount: BigInt(item.amount),
+        due: item.due,
+      }))
+    : PITCH_RING;
   const { provider, builder, wallet } = await openChain(env);
   const operatorAddress = await wallet.getChangeAddress();
   const ids = ["andes", "sur", "pampeana", "litoral", "cuyo"];
@@ -128,7 +163,7 @@ async function pitch(): Promise<void> {
   for (const id of ids) parties.push(await partyOf(provider, env.networkId, id));
   const byHash = new Map(parties.map((party) => [keyCredential(party.address).hash, party.id]));
 
-  const unit = record.deployment.mockPolicy + record.deployment.mockTokenName;
+  const unit = settlementUnit(record.deployment);
   const shortAda = [];
   const shortMock = [];
   for (const party of parties) {
@@ -136,7 +171,7 @@ async function pitch(): Promise<void> {
     const lovelace = held.reduce((sum, utxo) => sum + quantityOf(utxo, "lovelace"), 0n);
     const mock = held.reduce((sum, utxo) => sum + quantityOf(utxo, unit), 0n);
     if (lovelace < COMPANY_ADA) shortAda.push(party);
-    if (mock < COMPANY_MOCK) shortMock.push(party);
+    if (mock < companyAsset) shortMock.push(party);
   }
   let fundTx = "";
   if (shortAda.length > 0) {
@@ -152,18 +187,29 @@ async function pitch(): Promise<void> {
     console.log("The five companies already hold their tADA.");
   }
   let mintTx = "";
-  if (shortMock.length > 0) {
+  let distributeTx = "";
+  if (shortMock.length > 0 && real) {
+    console.log(`Sending ${ticker} from the deployer…`);
+    distributeTx = await distributeAsset({
+      builder,
+      provider,
+      payer: wallet,
+      unit,
+      payments: shortMock.map((party) => ({ address: party.address, amount: companyAsset })),
+    });
+    console.log(`  distribute tx ${distributeTx}`);
+  } else if (shortMock.length > 0) {
     console.log("Minting the mock token…");
     mintTx = await mintMock({
       builder,
       provider,
       operator: wallet,
       deployment: record.deployment,
-      payments: shortMock.map((party) => ({ address: party.address, amount: COMPANY_MOCK })),
+      payments: shortMock.map((party) => ({ address: party.address, amount: companyAsset })),
     });
     console.log(`  mint tx ${mintTx}`);
   } else {
-    console.log("The five companies already hold the mock token.");
+    console.log(`The five companies already hold ${real ? ticker : "the mock token"}.`);
   }
 
   await ensureCollateral({ builder, provider, payer: wallet, address: operatorAddress });
@@ -174,7 +220,7 @@ async function pitch(): Promise<void> {
   const cancelTxs: string[] = [];
   let open = await openObligations(provider, record.deployment.obligationAddress, byHash);
   const ringOpen = open.filter((obligation) =>
-    PITCH_RING.some(
+    ring.some(
       (item) =>
         obligation.debtor === item.debtor && obligation.creditor === item.creditor && obligation.amount === item.amount,
     ),
@@ -186,7 +232,7 @@ async function pitch(): Promise<void> {
     console.log(`Deployer lovelace remaining: ${left}`);
     return;
   }
-  for (const item of PITCH_RING) {
+  for (const item of ring) {
     const matches = open.filter(
       (obligation) =>
         obligation.debtor === item.debtor && obligation.creditor === item.creditor && obligation.amount === item.amount,
@@ -211,7 +257,7 @@ async function pitch(): Promise<void> {
 
   open = await openObligations(provider, record.deployment.obligationAddress, byHash);
   const registered: OpenObligation[] = [];
-  for (const item of PITCH_RING) {
+  for (const item of ring) {
     const existing = open.find(
       (obligation) =>
         obligation.debtor === item.debtor && obligation.creditor === item.creditor && obligation.amount === item.amount,
@@ -253,6 +299,7 @@ async function pitch(): Promise<void> {
     ...record,
     fundTx,
     mintTx,
+    ...(distributeTx ? { distributeTx } : {}),
     cancelTxs,
     settleTx,
     obligations: registered.map((item) => ({
@@ -268,6 +315,11 @@ async function pitch(): Promise<void> {
 
   const left = await lovelaceAt(provider, operatorAddress);
   console.log(`Deployer lovelace remaining: ${left}`);
+  if (real) {
+    const held = await provider.fetchAddressUTxOs(operatorAddress);
+    const units = held.reduce((sum, utxo) => sum + quantityOf(utxo, unit), 0n);
+    console.log(`Deployer ${ticker} remaining: ${formatUnits(units, decimals)}`);
+  }
 }
 
 async function waitUntilSpent(
@@ -484,6 +536,7 @@ async function main(): Promise<void> {
   else if (command === "pitch") await pitch();
   else if (command === "settle") await settle();
   else if (command === "measure") await measure();
+  else if (command === "agent-ring") await agentRing();
   else printStatus();
 }
 
