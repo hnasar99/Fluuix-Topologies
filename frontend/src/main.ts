@@ -13,6 +13,7 @@ import { renderRerun } from "./rerun.js";
 import { mountRunning } from "./running.js";
 import { renderTopologies } from "./topoview.js";
 import { badge, time } from "./ui.js";
+import { hybridOn, onHybrid, renderHybrid, setHybrid, toggleLabel } from "./hybrid.js";
 
 const VIEWS: { id: string; label: Key; render: (root: HTMLElement) => void }[] = [
   { id: "vivo", label: "tab.live", render: renderLive },
@@ -22,6 +23,10 @@ const VIEWS: { id: string; label: Key; render: (root: HTMLElement) => void }[] =
   { id: "mandatos", label: "tab.mandates", render: renderMandates },
   { id: "radar", label: "tab.radar", render: renderRadar },
 ];
+
+/** The opt-in wallet tab (hybrid CIP-30 mode) appears only after "Connect wallet". */
+const HYBRID_VIEW: { id: string; label: Key; render: (root: HTMLElement) => void } = { id: "billetera", label: "hy.tab", render: renderHybrid };
+const views = () => (hybridOn() ? [...VIEWS, HYBRID_VIEW] : VIEWS);
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("missing #app");
@@ -49,16 +54,21 @@ function shell(): void {
       ${badge(t("badge.network"), "chain")}
       ${badge(t("badge.demo"), "muted")}
       <span id="last-read" class="last-read">${stampText()}</span>
+      <button type="button" id="wallet-toggle" class="ghost">${toggleLabel()}</button>
       <div class="lang" role="group" aria-label="Language">
         <button type="button" data-lang="en" class="${lang() === "en" ? "on" : ""}">EN</button>
         <button type="button" data-lang="es" class="${lang() === "es" ? "on" : ""}">ES</button>
       </div>
     </div>
   </header>
-  <nav class="tabs" role="tablist">${VIEWS.map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${t(view.label)}${view.id === "mandatos" ? '<span class="q-count" id="q-count"></span>' : ""}</a>`).join("")}</nav>
+  <nav class="tabs" role="tablist">${views().map((view) => `<a role="tab" href="#${view.id}" data-view="${view.id}">${t(view.label)}${view.id === "mandatos" ? '<span class="q-count" id="q-count"></span>' : ""}</a>`).join("")}</nav>
   <section id="running" class="running" aria-live="polite"></section>
   <main id="view"></main>
   <footer class="foot">${t("foot")}</footer>`;
+  app!.querySelector<HTMLButtonElement>("#wallet-toggle")?.addEventListener("click", () => {
+    setHybrid(true);
+    location.hash = "#billetera";
+  });
   app!.querySelectorAll<HTMLButtonElement>(".lang button").forEach((button) =>
     button.addEventListener("click", () => {
       setLang(button.dataset.lang === "es" ? "es" : "en");
@@ -72,7 +82,7 @@ function shell(): void {
 
 function route(): void {
   const id = location.hash.replace("#", "") || "vivo";
-  const view = VIEWS.find((item) => item.id === id) ?? VIEWS[0]!;
+  const view = views().find((item) => item.id === id) ?? VIEWS[0]!;
   app!.querySelectorAll<HTMLAnchorElement>(".tabs a").forEach((tab) => tab.classList.toggle("active", tab.dataset.view === view.id));
   view.render(app!.querySelector<HTMLElement>("#view")!);
   paintHints();
@@ -85,6 +95,12 @@ function paintCount(): void {
   if (badge) badge.textContent = n ? " " + n : "";
 }
 onQueue(paintCount);
+onHybrid(() => {
+  shell();
+  paintCount();
+  mountRunning();
+  route();
+});
 
 shell();
 paintCount();
