@@ -108,6 +108,19 @@ All landed on preprod.
 - Preprod is a test network. The fee cap, the mock token and the party limit are test parameters, and nothing here
   says how the contracts behave on mainnet or with a real stablecoin.
 
+## Known limitation: stake credential not pinned
+
+*Documented after the hackathon deadline (post-submission branch). No contract change and no redeploy: the scripts on preprod are the judged ones.*
+
+`agent_mandate` checks only the **payment** part of an address, never the **stake** part:
+
+- [`mandate.ak:105-107`](on-chain/lib/mandate.ak#L105-L107) `at_script` recognizes the mandate's own continuing output by `payment_credential == Script(policy)`.
+- [`mandate.ak:163-174`](on-chain/lib/mandate.ak#L163-L174) `destinations_ok` accepts any output whose payment credential is the mandate script or a whitelisted script.
+
+So an agent acting inside its mandate can choose the stake credential of the continuing mandate output and of the outputs it sends to whitelisted scripts (for example its own stake key). The funds stay under script control: spending still needs the mandate (or the whitelisted script) to approve, and the caps, expiry and revocation still hold. What the agent can redirect is what the stake credential controls: staking rewards and the stake (and therefore the voting/delegation weight) of the ADA in those outputs. On preprod, with a mock token and min-ADA outputs, this is negligible. With real value it is not.
+
+Roadmap: store the expected stake credential in the mandate datum (or require `stake_credential == None` / the owner's stake key) and compare the full address in `at_script` and `destinations_ok`, as PayDay and Sworn pin it. This changes the script hash, so it needs a new deployment and new mandates; it is not part of the judged commit `f4fd285`.
+
 ## Run it yourself
 
 ```
