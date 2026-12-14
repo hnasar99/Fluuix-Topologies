@@ -23,12 +23,21 @@ for (const path of ["../.env", ".env.local", ".env"]) {
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
 const canRun = indexerUrl !== "" && hasBundledBlueprint();
-const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
+// E2E_STRICT=1 (post-submission) is the project-level alias of CARDANO_INIT_REQUIRE_DEVNET:
+// with either set, this suite fails instead of skipping when it cannot run.
+const strictFlag = (value: string | undefined) =>
+  !["", "0", "false", "no"].includes((value ?? "").trim().toLowerCase());
+const requireDevnet =
+  (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "" || strictFlag(process.env.E2E_STRICT);
 
-if (requireDevnet && indexerUrl !== "" && !hasBundledBlueprint()) {
+if (requireDevnet && !canRun) {
   describe("netting round-trip on a Yaci devnet", () => {
-    it("must run under CARDANO_INIT_REQUIRE_DEVNET (devnet is live)", () => {
-      throw new Error("Devnet is live but no bundled blueprint. Build the on-chain component first.");
+    it("must run when E2E_STRICT / CARDANO_INIT_REQUIRE_DEVNET is set", () => {
+      throw new Error(
+        indexerUrl === ""
+          ? "E2E_STRICT is set but no devnet is configured (INDEXER_URL is empty). Run just test-integration, which starts one."
+          : "Devnet is live but no bundled blueprint. Build the on-chain component first.",
+      );
     });
   });
 }

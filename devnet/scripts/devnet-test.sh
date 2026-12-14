@@ -16,6 +16,14 @@
 # contract). Yaci DevKit supports Linux x64 and macOS arm64 (not Windows).
 set -eu
 
+# E2E_STRICT=1 (post-submission) is the project-level name for the same switch:
+# with it, a missing yaci-devkit, an unreachable devnet or a missing blueprint
+# fails the run instead of skipping. Use it in CI and before quoting e2e results.
+case "${E2E_STRICT:-}" in
+  ""|0|false|no) ;;
+  *) CARDANO_INIT_REQUIRE_DEVNET=1; export CARDANO_INIT_REQUIRE_DEVNET ;;
+esac
+
 API_URL="http://localhost:8080/api/v1/"
 LOG=".yaci-devnet.log"
 # Written by the npm `yaci-devkit` wrapper; a later `yaci-devkit` run kills the
@@ -24,7 +32,7 @@ YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
 
 if ! command -v yaci-devkit >/dev/null 2>&1; then
   if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
-    echo "✗ yaci-devkit is not installed, but CARDANO_INIT_REQUIRE_DEVNET is set."
+    echo "✗ yaci-devkit is not installed, but a devnet is required (E2E_STRICT / CARDANO_INIT_REQUIRE_DEVNET)."
     echo "  Install it: npm install -g @bloxbean/yaci-devkit"
     exit 1
   fi
