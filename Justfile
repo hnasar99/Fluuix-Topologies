@@ -83,3 +83,23 @@ measure:
 # Adversarial proof on preprod: malicious txs sent to the node must fail a script.
 attack-preprod: build-on-chain
     @just -f off-chain/Justfile attack-preprod
+
+# --- Post-submission tooling (added after the hackathon deadline) ---
+
+# Recompile the validators and compare their hashes and addresses with the
+# preprod deployment (frontend/public/preprod.json and the chain, via the public Koios API).
+check-preprod: build-on-chain
+    @cd off-chain && npm run --silent bundle-blueprint && npx tsx scripts/check-preprod.ts
+
+# Check the stored node replies of the preprod attacks against security/evidence.sha256.
+verify-evidence:
+    @sh scripts/evidence-manifest.sh verify
+
+# Weaken each netting / mandate rule in a temp copy and expect a test to go red. Takes a few minutes.
+mutation-test:
+    @node scripts/mutation-test.mjs
+
+# The devnet e2e with no silent skips: fails if yaci-devkit, the devnet or the blueprint is missing.
+test-e2e-strict: build-on-chain
+    @E2E_STRICT=1 just -f devnet/Justfile test
+
