@@ -10,7 +10,7 @@ import {
   type NetworkInput,
 } from "@meshsdk/core";
 
-import { openBlockfrost } from "./protocol.js";
+import { openBlockfrost, type SettlementAsset } from "./protocol.js";
 
 // Node-only helpers. A browser bundle must not import this file: dotenv pulls
 // in node:fs. The Radar imports ./protocol and ./chain, which stay browser-safe.
@@ -88,6 +88,23 @@ export function loadEnv(envFiles = ["../.env", ".env.local", ".env"]): EnvResult
       mnemonic: mnemonicRaw.trim().split(/\s+/),
     },
   };
+}
+
+/**
+ * The settlement asset a deployment should use, from SETTLEMENT_POLICY and
+ * SETTLEMENT_ASSET_NAME (hex), with SETTLEMENT_TICKER and SETTLEMENT_DECIMALS
+ * for display. Returns undefined when neither is set: the deployment then
+ * mints and settles its own mock token, as the judged one does.
+ */
+export function settlementAssetFromEnv(env: Record<string, string | undefined>): SettlementAsset | undefined {
+  const policy = (env.SETTLEMENT_POLICY ?? "").trim().toLowerCase();
+  const name = (env.SETTLEMENT_ASSET_NAME ?? "").trim().toLowerCase();
+  if (!policy && !name) return undefined;
+  if (!/^[0-9a-f]{56}$/.test(policy)) throw new Error("SETTLEMENT_POLICY must be a 56-character hex policy id");
+  if (!/^([0-9a-f]{2}){0,32}$/.test(name)) throw new Error("SETTLEMENT_ASSET_NAME must be hex, at most 32 bytes");
+  const decimals = Number(env.SETTLEMENT_DECIMALS ?? "0");
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("SETTLEMENT_DECIMALS must be an integer from 0 to 18");
+  return { policy, name, ticker: (env.SETTLEMENT_TICKER ?? "").trim() || undefined, decimals };
 }
 
 export function createProvider(config: ProviderConfig): ChainProvider {

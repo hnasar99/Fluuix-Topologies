@@ -42,6 +42,21 @@ export const USDCX_PREPROD = {
   name: "5553444378",
 } as const;
 
+/**
+ * Moneta's tUSDM on Cardano preprod (CIP-67 label 333 + "tUSDM"), 6 decimals. A
+ * real, faucet-issued test asset that Hernán's deployer holds. Post-submission:
+ * the judged deployment settles the mock token; a second deployment settles this.
+ */
+export const TUSDM_PREPROD = {
+  policy: "e675b46e4d2242c991a8932a99db3044e80515ae14b4c4ccf6b3f4c9",
+  name: "0014df10745553444d",
+  ticker: "tUSDM",
+  decimals: 6,
+} as const;
+
+/** The asset a deployment settles in. It lives in the Settings datum; no validator mentions it. */
+export type SettlementAsset = { policy: string; name: string; ticker?: string; decimals?: number };
+
 export const APPLY_DELAY_MS = 60_000;
 export const FEE_CAP_BPS = 20;
 export const MAX_PARTIES = 12;
@@ -65,6 +80,13 @@ export type Deployment = {
   operatorAddress: string;
   feeCapBps: number;
   maxParties: number;
+  /**
+   * Set only when the settlement asset is an existing token and not the mock one.
+   * Then mockPolicy and mockTokenName hold that asset (the names are kept so
+   * records written before this field existed still load) and mockScript is "".
+   */
+  settlementTicker?: string;
+  settlementDecimals?: number;
 };
 
 export type BuiltScripts = {
@@ -111,7 +133,7 @@ export function compileScripts(
   operator: Credential,
   operatorAddress: string,
   networkId: 0 | 1,
-  options?: { feeCapBps?: number; maxParties?: number },
+  options?: { feeCapBps?: number; maxParties?: number; settlementAsset?: SettlementAsset },
 ): BuiltScripts {
   const blueprint = requireBlueprint();
   const feeCapBps = options?.feeCapBps ?? FEE_CAP_BPS;
@@ -140,11 +162,10 @@ export function compileScripts(
     "Mesh",
   );
   const nettingHash = resolveScriptHash(nettingCode, LANGUAGE_VERSION);
-  const mockCode = applyParamsToScript(
-    findValidator(blueprint, "mock_stablecoin.mint"),
-    [credentialToData(operator)],
-    "Mesh",
-  );
+  const external = options?.settlementAsset;
+  const mockCode = external
+    ? ""
+    : applyParamsToScript(findValidator(blueprint, "mock_stablecoin.mint"), [credentialToData(operator)], "Mesh");
   return {
     deployment: {
       settingsPolicy,
@@ -157,14 +178,38 @@ export function compileScripts(
       nettingScript: nettingCode,
       nettingHash,
       mockScript: mockCode,
-      mockPolicy: resolveScriptHash(mockCode, LANGUAGE_VERSION),
-      mockTokenName: MOCK_TOKEN_NAME,
+      mockPolicy: external ? external.policy : resolveScriptHash(mockCode, LANGUAGE_VERSION),
+      mockTokenName: external ? external.name : MOCK_TOKEN_NAME,
       operatorHash: operator.hash,
       operatorAddress,
       feeCapBps,
       maxParties,
+      ...(external ? { settlementTicker: external.ticker ?? "", settlementDecimals: external.decimals ?? 0 } : {}),
     },
   };
+}
+
+/** policy + name of the asset a deployment settles in (the mock token unless the deployment names another). */
+export const settlementUnit = (deployment: Deployment): string => deployment.mockPolicy + deployment.mockTokenName;
+
+/** True when the settlement asset is the mock token that this deployment's own script mints. */
+export const settlesInMock = (deployment: Deployment): boolean => deployment.mockScript !== "";
+
+export const settlementTicker = (deployment: Deployment): string => deployment.settlementTicker || "MOCK";
+
+export const settlementDecimals = (deployment: Deployment): number => deployment.settlementDecimals ?? 0;
+
+/** 10 tUSDM at 6 decimals is 10_000_000n. Whole units in, base units out. */
+export const toBaseUnits = (whole: number | bigint, decimals: number): bigint => BigInt(whole) * 10n ** BigInt(decimals);
+
+/** Base units as text with the decimals, trailing zeros trimmed: 1_996_000 at 6 is "1.996". */
+export function formatUnits(amount: bigint, decimals: number): string {
+  if (decimals <= 0) return amount.toString();
+  const negative = amount < 0n;
+  const digits = (negative ? -amount : amount).toString().padStart(decimals + 1, "0");
+  const whole = digits.slice(0, -decimals);
+  const fraction = digits.slice(-decimals).replace(/0+$/, "");
+  return (negative ? "-" : "") + whole + (fraction ? "." + fraction : "");
 }
 
 /** `NetworkSettings { config }`, the single field `settings_typed` admits. */
@@ -222,6 +267,9 @@ export function registerNettingParts(deployment: Deployment) {
 }
 
 export function mintMockParts(deployment: Deployment, payments: { address: string; amount: bigint }[]) {
+  if (!settlesInMock(deployment)) {
+    throw new Error("This deployment settles in " + settlementTicker(deployment) + ", which this code cannot mint. Send it from a wallet that holds it.");
+  }
   const total = payments.reduce((sum, item) => sum + item.amount, 0n);
   const unit = deployment.mockPolicy + deployment.mockTokenName;
   return [

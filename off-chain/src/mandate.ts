@@ -131,11 +131,17 @@ export function openMandateParts(input: {
       redeemer: { data: MandateRedeemer.Owner },
       assets: { [MANDATE_TOKEN_NAME]: 1n },
     }),
-    mint.plutus({
-      script: { code: input.deployment.mockScript, version: LANGUAGE_VERSION },
-      redeemer: { data: con(0, []) },
-      assets: { [input.deployment.mockTokenName]: input.mockAmount },
-    }),
+    // The mock token is minted into the mandate. A real asset (tUSDM) cannot be
+    // minted: the output below takes it from the payer's own wallet.
+    ...(input.deployment.mockScript
+      ? [
+          mint.plutus({
+            script: { code: input.deployment.mockScript, version: LANGUAGE_VERSION },
+            redeemer: { data: con(0, []) },
+            assets: { [input.deployment.mockTokenName]: input.mockAmount },
+          }),
+        ]
+      : []),
     output({
       label: "mandate",
       address: input.mandate.address,
