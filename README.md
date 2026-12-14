@@ -18,7 +18,7 @@ What the branch adds:
 - **Evidence manifest:** [security/evidence.sha256](security/evidence.sha256), a SHA-256 manifest of the node replies of the 17 attacks (plus L1) and of `security/preprod-attacks.json`; `just verify-evidence` checks it.
 - **CI:** [.github/workflows/ci.yml](.github/workflows/ci.yml) with pinned versions (Aiken v1.1.24 checked by SHA-256, Node 22): Aiken build and tests, off-chain typecheck and tests, evidence manifest, provenance.
 - **Strict end-to-end:** `E2E_STRICT=1` (or `just test-e2e-strict`) makes the devnet tests fail instead of skipping when no Yaci devnet is running.
-- **More Aiken tests:** from 50 tests (48 unit + 2 property) to 91 (83 unit + 8 property) for netting and mandates; [docs/threat-model.md](docs/threat-model.md) maps each threat to its tests, mutations and preprod attack; `just mutation-test` (optional, slow) mutates `lib/logic.ak` and `lib/mandate.ak` and checks that the tests catch each mutation.
+- **More Aiken tests:** from 50 tests (48 unit + 2 property) to 92 (84 unit + 8 property) for netting and mandates; [docs/threat-model.md](docs/threat-model.md) maps each threat to its tests, mutations and preprod attack; `just mutation-test` (optional, slow) mutates `lib/logic.ak` and `lib/mandate.ak` and checks that the tests catch each mutation (last full run: 42 mutations, all killed).
 - **Known limitation documented:** `agent_mandate` pins the payment credential, not the stake credential ([SECURITY.md](SECURITY.md#known-limitation-stake-credential-not-pinned)). Roadmap item; no contract change.
 - **Hybrid CIP-30 mode (experimental, opt-in):** connect a preprod wallet and play one company while the other four stay server-signed demo wallets. The server builds the unsigned transaction, the wallet signs it (`signTx(tx, true)`), the server merges the witnesses and submits. Demo mode stays the default. Unit-tested offline; **not yet tested end-to-end with a real wallet**. See [docs/cip30-hybrid.md](docs/cip30-hybrid.md).
 - [SKILL.md](SKILL.md) and [llms.txt](llms.txt) for agents (also served by the dashboard), English `lang` and title on the dashboard page.
@@ -27,7 +27,7 @@ What the branch adds:
 
 - **Live demo:** <https://fluuix-topologies.vercel.app> (English by default, ES toggle).
 - **What is on chain:** Cardano **preprod testnet** only. The settlement asset is a **mock token** with no value; the companies and books are **synthetic data**; the demo owner keys are published testnet wallets. Validators: `obligation`, `netting` (withdraw-0), `agent_mandate`, `settings`, `mock_stablecoin` (Aiken).
-- **Tests:** `cd on-chain && aiken check` (91 tests: 83 unit + 8 property; Aiken reports 883 checks counting property runs) and `cd off-chain && npm test` (vitest), or `just test`.
+- **Tests:** `cd on-chain && aiken check` (92 tests: 84 unit + 8 property; Aiken reports 884 checks counting property runs) and `cd off-chain && npm test` (vitest), or `just test`.
 - **Mandates:** each company's agent acts under an on-chain mandate (caps, period, allowlist, expiry, revoked). See [Agent mandates](#agent-mandates), [Renewing the mandates](#renewing-the-mandates) and [Attention queue](#attention-queue-mandate-rejections).
 
 ## What it does
@@ -377,7 +377,7 @@ Notes:
 ## Tests
 
 ```sh
-cd on-chain && aiken check     # 91 tests (83 unit + 8 property), 883 checks
+cd on-chain && aiken check     # 92 tests (84 unit + 8 property), 884 checks
 cd off-chain && npm test        # vitest: 155 passing, 1 skipped (the Yaci end-to-end needs a devnet)
 ```
 
