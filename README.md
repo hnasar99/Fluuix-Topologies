@@ -1,14 +1,24 @@
 # Fluuix Topologies
 
-Multilateral netting for a network of companies, on Cardano. A batch of obligations settles in one transaction: each debtor pays at most their net position, each creditor receives at least that net minus a capped fee, and the obligation NFTs burn in the same transaction. Nobody custodies the balance.
+**The shared financial layer between companies, on Cardano.**
 
-Built for the AlwaysTrue Cardano DevX Hackathon 2026 by **Hernán Nasar** (Fluuix).
+> Payment apps compete to move money faster. We move less of it.
+
+Fluuix gives one company a treasury in stablecoins. Topologies is its counterpart for the group: the money between companies. Seeing many companies' books at once shows what none sees alone: debts that run in circles, idle cash next to a shortfall, outside credit that costs too much. With a shared ledger and contracts, a network of companies can use joint financial instruments with stablecoins, something fiat never made practical.
+
+**Instrument #1, built: settle only the difference.** Companies register what they owe each other. One Cardano transaction settles the whole batch: each company pays or receives only its net position, and nobody custodies the balance. Agents propose, the contract guarantees.
+
+**Next, not built yet:** mutual liquidity, pooled credit, joint guarantees, and settling in any stablecoin while only the net moves.
+
+**Why Cardano, why now:** Cardano just got stablecoins. Without daily use, that liquidity leaves. Topologies gives them a daily job.
+
+Built solo for the AlwaysTrue Cardano DevX Hackathon 2026 by **Hernán Nasar**, founder of Fluuix, a 7-person startup.
 
 Repository: <https://github.com/hnasar99/Fluuix-Topologies>
 
-This repository was formerly named TreasuryBox-Cardano. It was renamed to Fluuix-Topologies on 12 Dec 2026.
+*The companies in the demo are example companies. Every transaction is real, on Cardano's test network.*
 
-The Radar is a demo. Its books are synthetic and the token it settles is a mock with no value.
+*This introduction was updated after the deadline to match the pitch deck. The code on `main` is unchanged from commit f4fd285.*
 
 ## At a glance
 
@@ -17,6 +27,17 @@ The Radar is a demo. Its books are synthetic and the token it settles is a mock 
 - **What is on chain:** Cardano **preprod testnet** only. The settlement asset is a **mock token** with no value; the companies and books are **synthetic data**; the demo owner keys are published testnet wallets. Validators: `obligation`, `netting` (withdraw-0), `agent_mandate`, `settings`, `mock_stablecoin` (Aiken).
 - **Tests:** `cd on-chain && aiken check` (248 checks) and `cd off-chain && npm test` (vitest), or `just test`.
 - **Mandates:** each company's agent acts under an on-chain mandate (caps, period, allowlist, expiry, revoked). See [Agent mandates](#agent-mandates), [Renewing the mandates](#renewing-the-mandates) and [Attention queue](#attention-queue-mandate-rejections).
+
+## After the deadline (PR #11, not part of the judged commit f4fd285)
+
+Work done after the hackathon deadline lives in [PR #11](https://github.com/hnasar99/Fluuix-Topologies/pull/11), open until judging ends. The validators deployed on preprod are unchanged.
+
+- **Real stablecoin settlement:** the settlement asset is now a parameter of each deployment, and the ring settled in Moneta's real preprod stablecoin, tUSDM: [netting tx](https://preprod.cardanoscan.io/transaction/f6223810eae983a77cdfc1094d1313d0f40fc84c48f4290ff9c0ae3f69f9f696) and [agent settlement tx](https://preprod.cardanoscan.io/transaction/0549dd79b7f816481680549563d57259b982c9cd1c6647f7e1588be65ecf69ee).
+- **Stronger on-chain testing:** Aiken tests go from 50 to 92 (84 unit and 8 property tests, 884 checks). 42 of 42 deliberate mutations of the validators are caught, and a threat model maps each threat to its tests and preprod attacks.
+- **Provenance:** `just check-preprod` recompiles the validators and matches every hash against the chain through the public Koios API, with no keys. A SHA-256 manifest covers the 19 attack-evidence files.
+- **CI:** GitHub Actions with pinned Aiken v1.1.24 and Node 22.
+- **Connect your own wallet (experimental):** a visitor connects a CIP-30 wallet and plays one company. The server builds the transaction and the wallet signs it. It is not yet tested end to end with a real wallet.
+- **Known limitation, documented:** `agent_mandate` pins the payment credential but not the stake credential. It is on the roadmap, and the contract does not change.
 
 ## What it does
 
