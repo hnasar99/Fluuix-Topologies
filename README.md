@@ -13,7 +13,7 @@ The Radar is a demo. Its books are synthetic and the token it settles is a mock 
 ## At a glance
 
 - **Live demo:** <https://fluuix-topologies.vercel.app> (English by default, ES toggle).
-- **Pitch deck:** [docs/pitch/fluuix-topologies-pitch.pdf](docs/pitch/fluuix-topologies-pitch.pdf) (PDF, English).
+- **Pitch deck:** [fluuix-topologies-pitch.pdf](fluuix-topologies-pitch.pdf) (PDF, English, also in [docs/pitch/](docs/pitch/fluuix-topologies-pitch.pdf)).
 - **What is on chain:** Cardano **preprod testnet** only. The settlement asset is a **mock token** with no value; the companies and books are **synthetic data**; the demo owner keys are published testnet wallets. Validators: `obligation`, `netting` (withdraw-0), `agent_mandate`, `settings`, `mock_stablecoin` (Aiken).
 - **Tests:** `cd on-chain && aiken check` (248 checks) and `cd off-chain && npm test` (vitest), or `just test`.
 - **Mandates:** each company's agent acts under an on-chain mandate (caps, period, allowlist, expiry, revoked). See [Agent mandates](#agent-mandates), [Renewing the mandates](#renewing-the-mandates) and [Attention queue](#attention-queue-mandate-rejections).
